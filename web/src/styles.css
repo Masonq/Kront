@@ -503,3 +503,7 @@ code.copy { cursor: pointer; display: inline-flex; align-items: center; gap: 6px
 .chips.hours { display: grid; grid-template-columns: repeat(4, 1fr); }
 @media (min-width: 640px) { .chips.hours { grid-template-columns: repeat(6, 1fr); } }
 .chips.hours .chip { padding: 0; font-variant-numeric: tabular-nums; }
+
+.mock-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 16px 0; padding: 10px 14px; border-radius: 14px; background: rgba(255, 181, 71, 0.12); border: 1px solid rgba(255, 181, 71, 0.35); color: var(--amber); font-size: 13.5px; }
+.mock-banner .link-btn { flex: none; }
+@media (min-width: 900px) { .mock-banner { margin: 20px 36px 0; } }

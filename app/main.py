@@ -63,7 +63,8 @@ def _session(resp):
 
 @app.get("/api/state")
 async def state(req: Request):
-    return {"setup": not db.get_setting("password"), "authed": authed(req)}
+    a = authed(req)
+    return {"setup": not db.get_setting("password"), "authed": a, "mock": a and db.get_setting("mock") == "1"}
 
 
 @app.post("/api/setup")

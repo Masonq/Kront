@@ -19,7 +19,7 @@ export default function Settings({ onLogout }) {
   const save = async () => {
     const body = {}
     Object.keys(dirty).forEach((k) => { body[k] = s[k] })
-    try { await put('/settings', body); setDirty({}); toast('Сохранено'); get('/stats').then(setStats).catch(() => {}) } catch (e) { toast(e.message, 'err') }
+    try { await put('/settings', body); setDirty({}); toast('Сохранено'); if ('mock' in body) window.location.reload(); get('/stats').then(setStats).catch(() => {}) } catch (e) { toast(e.message, 'err') }
   }
   const max = Math.max(0.01, ...(stats?.series || []).map((x) => x.usd))
 

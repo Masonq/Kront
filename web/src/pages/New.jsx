@@ -125,7 +125,7 @@ export default function NewVideo() {
 
       <Modal open={ideasOpen} onClose={() => setIdeasOpen(false)} title="Идеи для ролика">
         <div className="ideas-top">
-          <input className="input" placeholder="Тема (необязательно): кошки, офис, Древний Рим…" value={topic} onChange={(e) => setTopic(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && loadIdeas()} />
+          <input className="input" placeholder="Тема, например: кошки" value={topic} onChange={(e) => setTopic(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && loadIdeas()} />
           <Btn kind="primary" icon={IconSparkles} onClick={loadIdeas}>{ideas ? 'Ещё' : 'Придумать'}</Btn>
         </div>
         {ideas === null && <div className="ideas-loading"><div className="skel" /><div className="skel" /><div className="skel" /></div>}

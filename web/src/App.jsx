@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { IconMovie, IconPlus, IconRobot, IconBroadcast, IconPalette, IconSettings, IconLogout } from '@tabler/icons-react'
-import { get, post } from './api.js'
+import { get, post, put } from './api.js'
 import { ToastHost } from './ui.jsx'
 import Login from './pages/Login.jsx'
 import Home from './pages/Home.jsx'
@@ -73,6 +73,12 @@ export default function App() {
         </header>
 
         <main className="main">
+          {auth.mock && (
+            <div className="mock-banner">
+              <span><b>Тестовый режим.</b> Вместо ИИ — заглушки, деньги не тратятся.</span>
+              <button className="link-btn" onClick={async () => { await put('/settings', { mock: '0' }); check() }}>Выключить</button>
+            </div>
+          )}
           <Suspense fallback={<div className="page"><div className="skel" style={{ height: 240 }} /></div>}>
             <Routes>
               <Route path="/" element={<Home />} />
