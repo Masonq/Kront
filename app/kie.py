@@ -16,6 +16,10 @@ class KieError(Exception):
     pass
 
 
+class TaskFailed(KieError):
+    """Kie сам отклонил задачу — за неё не списали, можно заказывать заново."""
+
+
 def _key():
     k = db.get_setting("kie_key").strip()
     if not k:
@@ -113,7 +117,7 @@ async def poll(task_id, timeout=1500, on_tick=None):
                 raise KieError("Kie: задача готова, но ссылки на результат нет")
             return uniq, float(d.get("creditsConsumed") or 0)
         if state == "fail":
-            raise KieError(f"Kie: {d.get('failMsg') or d.get('failCode') or 'ошибка генерации'}")
+            raise TaskFailed(f"Kie: {d.get('failMsg') or d.get('failCode') or 'ошибка генерации'}")
         if time.time() - t0 > timeout:
             raise KieError("Kie: истекло время ожидания")
         if on_tick:

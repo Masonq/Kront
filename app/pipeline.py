@@ -137,7 +137,10 @@ async def _kie_asset(p, kind, key, model, inp, ext, prompt_sig):
             except Exception as e:
                 attempts += 1
                 last_err = str(e)
-                db.update_asset(a["id"], task_id="", status="failed" if attempts >= 3 else "pending",
+                # Задачу сбрасываем только если Kie её отклонил (за отклонённые не платим).
+                # Если упало скачивание или ожидание — оставляем ту же задачу, чтобы не платить второй раз.
+                keep = "" if isinstance(e, kie.TaskFailed) else (db.asset(pid, kind, key) or {}).get("task_id", "")
+                db.update_asset(a["id"], task_id=keep, status="failed" if attempts >= 3 else "pending",
                                 attempts=attempts, error=last_err[:300])
                 db.log(pid, f"{_kind_ru(kind)} {key}: {last_err[:200]} (попытка {attempts}/3)", "warn")
                 a = db.asset(pid, kind, key)
@@ -180,7 +183,12 @@ async def _pipeline(pid):
     if not p["script"].get("scenes"):
         db.log(pid, "Пишу сценарий")
         extra = "Light swearing is allowed if it makes the punchline land." if p["opts"].get("mat") else "No swearing."
-        sc = await llm.chat(prompts.script_messages(p["format"], p["style"], p["lang"], p["idea"] or "", extra), pid, "script")
+        try:
+            sc = await llm.chat(prompts.script_messages(p["format"], p["style"], p["lang"], p["idea"] or "", extra), pid, "script")
+        except Exception as e:
+            db.log(pid, f"Сценарий: {str(e)[:150]} — пробую ещё раз", "warn")
+            await asyncio.sleep(3)
+            sc = await llm.chat(prompts.script_messages(p["format"], p["style"], p["lang"], p["idea"] or "", extra), pid, "script")
         sc = _clean_script(sc, p["format"])
         db.update_project(pid, script=sc, title=sc.get("title", "")[:120])
         db.log(pid, f"Сценарий готов: {sc.get('title','')}")
@@ -417,7 +425,7 @@ def regenerate(pid, kind, key, prompt_extra=None):
 def retry(pid):
     for a in db.assets(pid):
         if a["status"] == "failed":
-            db.update_asset(a["id"], status="pending", attempts=0, task_id="", error="")
+            db.update_asset(a["id"], status="pending", attempts=0, error="")
     kick(pid)
 
 
