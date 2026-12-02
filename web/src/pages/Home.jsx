@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { IconPlus, IconMovie, IconRobot, IconBrandTelegram, IconBrandYoutube, IconBrandInstagram, IconBrandTiktok, IconPlayerPlayFilled, IconWallet, IconLoader2, IconAlertTriangle } from '@tabler/icons-react'
+import { IconPlus, IconMovie, IconRobot, IconBrandTelegram, IconBrandYoutube, IconBrandInstagram, IconBrandTiktok, IconPlayerPlayFilled, IconLoader2, IconAlertTriangle } from '@tabler/icons-react'
 import { get, STATUS, FORMAT_LABEL, STYLE_LABEL, usd, ago, STAGES } from '../api.js'
 import { Badge, Bar, Btn, Chips, Empty, usePoll } from '../ui.jsx'
 
@@ -48,12 +48,14 @@ export default function Home() {
 
       <div className="stats">
         <div className="stat">
-          <div className="stat-ico"><IconWallet size={20} /></div>
-          <div>
-            <div className="stat-label">Баланс Kie</div>
-            <div className="stat-val">{stats ? (stats.balance_usd != null ? usd(stats.balance_usd) : '—') : <span className="skel-inline" />}</div>
-            {stats?.balance_error && <div className="hint err-text">{stats.balance_error.slice(0, 60)}</div>}
-          </div>
+          <div className="stat-label">Баланс Kie</div>
+          <div className="stat-val">{stats ? (stats.balance_usd != null ? usd(stats.balance_usd) : '—') : <span className="skel-inline" />}</div>
+          <div className={`hint ${stats?.balance_error ? 'err-text' : ''}`}>{stats?.balance_error ? 'нет ключа' : 'картинки и видео'}</div>
+        </div>
+        <div className="stat">
+          <div className="stat-label">Баланс OpenRouter</div>
+          <div className="stat-val">{stats ? (stats.or_balance != null ? usd(stats.or_balance) : '—') : <span className="skel-inline" />}</div>
+          <div className={`hint ${stats?.or_error ? 'err-text' : ''}`}>{stats?.or_error ? (stats.or_error.includes('не задан') ? 'нет ключа' : 'не удалось узнать') : 'сценарии и идеи'}</div>
         </div>
         <div className="stat">
           <div className="stat-label">Потрачено сегодня</div>
@@ -63,12 +65,7 @@ export default function Home() {
         <div className="stat">
           <div className="stat-label">Средний ролик</div>
           <div className="stat-val">{stats ? usd(stats.avg_video_usd) : <span className="skel-inline" />}</div>
-          <div className="hint">готово {stats?.counts?.done || 0}</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Сейчас в работе</div>
-          <div className="stat-val">{counts.work}</div>
-          <div className="hint">{counts.review ? `ждут проверки: ${counts.review}` : 'проверок нет'}</div>
+          <div className="hint">{counts.work ? `в работе: ${counts.work}` : `готово: ${stats?.counts?.done || 0}`}</div>
         </div>
       </div>
 

@@ -303,6 +303,10 @@ async def stats():
         err = str(e)
     else:
         err = ""
+    try:
+        or_bal, or_err = await llm.balance(), ""
+    except Exception as e:
+        or_bal, or_err = None, str(e)
     now = time.time()
     day = 86400
     def sums(since):
@@ -319,7 +323,7 @@ async def stats():
     counts = {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM projects GROUP BY status")}
     avg = db.q1("SELECT AVG(credits*0.005+usd) a FROM projects WHERE status='done'")["a"] or 0
     return {"balance": bal, "balance_usd": round(bal * 0.005, 2) if isinstance(bal, (int, float)) else None,
-            "balance_error": err, "today": sums(now - day), "week": sums(now - 7 * day), "month": sums(now - 30 * day),
+            "balance_error": err, "or_balance": or_bal, "or_error": or_err, "today": sums(now - day), "week": sums(now - 7 * day), "month": sums(now - 30 * day),
             "today_credits_cal": round(tc, 1), "series": series, "counts": counts, "avg_video_usd": round(avg, 2),
             "running": len(pipeline._running)}
 

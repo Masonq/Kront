@@ -27,7 +27,7 @@ export default function Settings({ onLogout }) {
     <div className="page narrow">
       <div className="page-head"><div><h1>Настройки</h1><div className="hint">Ключи, модели и расходы</div></div></div>
 
-      <Card title="Расходы" sub={stats?.balance_usd != null ? `Баланс Kie: ${usd(stats.balance_usd)}` : stats?.balance_error || ''}>
+      <Card title="Расходы" sub={`Баланс Kie: ${stats?.balance_usd != null ? usd(stats.balance_usd) : '—'} · OpenRouter: ${stats?.or_balance != null ? usd(stats.or_balance) : '—'}`}>
         <div className="spend">
           <div><span className="hint">Сегодня</span><b>{stats ? usd(stats.today.usd) : '…'}</b></div>
           <div><span className="hint">7 дней</span><b>{stats ? usd(stats.week.usd) : '…'}</b></div>

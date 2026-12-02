@@ -82,3 +82,24 @@ def _mock(messages):
         ],
         "caption": "И снова здравствуйте", "hashtags": ["анекдот", "пчелы"], "audio": "",
     }
+
+
+async def balance():
+    """Остаток на OpenRouter в $ (None, если ключа нет)."""
+    if db.get_setting("mock") == "1":
+        return 10.0
+    key = db.get_setting("openrouter_key").strip()
+    if not key:
+        raise LLMError("ключ не задан")
+    h = {"Authorization": f"Bearer {key}"}
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get("https://openrouter.ai/api/v1/credits", headers=h)
+        if r.status_code == 200:
+            d = r.json().get("data") or {}
+            return round(float(d.get("total_credits") or 0) - float(d.get("total_usage") or 0), 2)
+        r = await c.get("https://openrouter.ai/api/v1/key", headers=h)
+        if r.status_code != 200:
+            raise LLMError(f"OpenRouter {r.status_code}")
+        d = r.json().get("data") or {}
+        rem = d.get("limit_remaining")
+        return round(float(rem), 2) if rem is not None else None
