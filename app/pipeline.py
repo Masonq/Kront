@@ -202,7 +202,7 @@ async def _pipeline(pid):
             await asyncio.sleep(3)
             sc = await llm.chat(prompts.script_messages(p["format"], p["style"], p["lang"], p["idea"] or "", extra), pid, "script")
         sc = _clean_script(sc, p["format"])
-        db.update_project(pid, script=sc, title=sc.get("title", "")[:120])
+        db.update_project(pid, script=sc, title=nice_title(sc.get("title"), sc, p["idea"]))
         db.log(pid, f"Сценарий готов: {sc.get('title','')}")
         p = db.project(pid)
     if p["review_script"] and not p["opts"].get("ok_script"):
@@ -317,6 +317,21 @@ def _no_emoji(t):
     return _EMOJI.sub("", t or "").strip()
 
 
+def nice_title(title, sc=None, idea=""):
+    """Человеческое название: без слагов вида midnight_shawarma."""
+    import re
+    t = _no_emoji(title or "")
+    sc = sc or {}
+    if not t or re.fullmatch(r"[a-z0-9_\-]+", t):
+        alt = _no_emoji(sc.get("top_text") or "") or _no_emoji(sc.get("caption") or "") or (idea or "")
+        if alt:
+            t = alt
+        else:
+            t = t.replace("_", " ").replace("-", " ").strip().capitalize()
+    t = t.rstrip(":").strip()
+    return t[:80]
+
+
 def _clean_script(sc, fmt):
     sc = sc if isinstance(sc, dict) else {}
     chars = []
@@ -408,7 +423,12 @@ def _render(p, sc, clips, voices):
     render.finalize(base, ass, final, logo_path, s.get("watermark_pos", "bottom"), float(s.get("watermark_opacity") or 0.55),
                     narration=nar, bed_volume=0.28 if nar else 1.0)
     cov = d / f"cover_{int(time.time())}.jpg"
-    render.cover(final, cov, min(1.0, total / 3))
+    first = sc["scenes"][0]["id"] if sc.get("scenes") else None
+    fr = db.asset(p["id"], "frame", first) if first else None
+    if fr and fr.get("path") and Path(fr["path"]).exists():
+        render.run(["ffmpeg", "-y", "-v", "error", "-i", fr["path"], "-vf", "scale=540:-1", "-q:v", "4", str(cov)])
+    else:
+        render.cover(final, cov, min(1.0, total / 3))
     for old in d.glob("final_*.mp4"):
         if old != final:
             old.unlink(missing_ok=True)

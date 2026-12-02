@@ -3,7 +3,7 @@ from .config import LANGS, STYLES
 
 SCRIPT_SCHEMA = """Return ONLY JSON:
 {
- "title": "short internal title",
+ "title": "short human-readable title of the video in the target language (2-6 words, normal words with spaces, no underscores)",
  "top_text": "persistent caption shown at the top of the whole video, plain text without emoji ('' if not needed)",
  "characters": [{"id":"latin_id","name":"display name","look":"precise visual description in English: species/age/body/clothes/colors/distinctive details","voice":"voice description in English (age, timbre, manner) or ''"}],
  "setting": "one location description in English, detailed (lighting, props, time of day)",

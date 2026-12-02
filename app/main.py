@@ -123,7 +123,13 @@ def _card(p):
 async def projects(status: str = ""):
     rows = db.q("SELECT * FROM projects ORDER BY id DESC LIMIT 300")
     out = []
+    import json as _j
     for r in rows:
+        try:
+            sc = _j.loads(r["script"] or "{}")
+        except Exception:
+            sc = {}
+        r["title"] = pipeline.nice_title(r["title"], sc, r["idea"]) if r["title"] else r["title"]
         r["script"], r["opts"] = {}, {}
         if not r["cover"]:
             fr = db.q1("SELECT path FROM assets WHERE project_id=? AND kind='frame' AND status='done' ORDER BY key LIMIT 1", (r["id"],))
@@ -156,6 +162,7 @@ async def get_project(pid: int):
     p = db.project(pid)
     if not p:
         raise HTTPException(404)
+    p["title"] = pipeline.nice_title(p["title"], p["script"], p["idea"]) if p["title"] else p["title"]
     card = _card(p)
     card.update({"idea": p["idea"], "script": p["script"], "opts": {k: v for k, v in p["opts"].items() if k != "render_sig"},
                  "review_script": bool(p["review_script"]), "review_frames": bool(p["review_frames"]),
@@ -350,7 +357,7 @@ async def stats():
     avg = db.q1("SELECT AVG(credits*0.005+usd) a FROM projects WHERE status='done'")["a"] or 0
     return {"balance": bal, "balance_usd": round(bal * 0.005, 2) if isinstance(bal, (int, float)) else None,
             "balance_error": err, "or_balance": or_bal, "or_error": or_err, "today": sums(now - day), "week": sums(now - 7 * day), "month": sums(now - 30 * day),
-            "today_credits_cal": round(tc, 1), "series": series, "counts": counts, "avg_video_usd": round(avg, 2),
+            "today_credits_cal": round(tc, 1), "series": series, "counts": counts, "avg_video_usd": round(avg, 2) if counts.get("done") else None,
             "running": len(pipeline._running)}
 
 
