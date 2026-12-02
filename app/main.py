@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 
 from . import autopilot, db, kie, llm, pipeline, prompts, publish, render
-from .config import (FORMATS, IMAGE_MODELS, LANGS, MEDIA_DIR, SECRET_KEYS, STYLES, VIDEO_MODELS, VOICES, WEB_DIST)
+from .config import (FORMATS, IMAGE_MODELS, KIE_LLM_MODELS, LANGS, MEDIA_DIR, SECRET_KEYS, STYLES, VIDEO_MODELS, VOICES, WEB_DIST)
 
 
 @asynccontextmanager
@@ -98,7 +98,7 @@ async def logout(req: Request):
 @app.get("/api/meta")
 async def meta():
     return {"formats": FORMATS, "styles": {k: v["label"] for k, v in STYLES.items()}, "video_models": VIDEO_MODELS,
-            "image_models": IMAGE_MODELS, "voices": VOICES, "langs": {"ru": "Русский", "en": "English"}}
+            "image_models": IMAGE_MODELS, "kie_llm_models": KIE_LLM_MODELS, "voices": VOICES, "langs": {"ru": "Русский", "en": "English"}}
 
 
 # ---------- проекты ----------

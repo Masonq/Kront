@@ -50,17 +50,27 @@ export default function Home() {
         <div className="stat">
           <div className="stat-label">Баланс Kie</div>
           <div className="stat-val">{stats ? (stats.balance_usd != null ? usd(stats.balance_usd) : '—') : <span className="skel-inline" />}</div>
-          <div className={`hint ${stats?.balance_error ? 'err-text' : ''}`}>{stats?.balance_error ? 'нет ключа' : 'картинки и видео'}</div>
+          <div className={`hint ${stats?.balance_error ? 'err-text' : ''}`}>{stats?.balance_error ? 'нет ключа' : stats?.or_error === 'kie' ? 'единый баланс' : 'картинки и видео'}</div>
         </div>
         <div className="stat">
-          <div className="stat-label">Баланс OpenRouter</div>
-          <div className="stat-val">{stats ? (stats.or_balance != null ? usd(stats.or_balance) : '—') : <span className="skel-inline" />}</div>
-          <div className={`hint ${stats?.or_error ? 'err-text' : ''}`}>{stats?.or_error ? (stats.or_error.includes('не задан') ? 'нет ключа' : 'не удалось узнать') : 'сценарии и идеи'}</div>
+          {stats?.or_error === 'kie' ? (
+            <>
+              <div className="stat-label">Потрачено за месяц</div>
+              <div className="stat-val">{usd(stats.month.usd)}</div>
+              <div className="hint">за 7 дней {usd(stats.week.usd)}</div>
+            </>
+          ) : (
+            <>
+              <div className="stat-label">Баланс OpenRouter</div>
+              <div className="stat-val">{stats ? (stats.or_balance != null ? usd(stats.or_balance) : '—') : <span className="skel-inline" />}</div>
+              <div className={`hint ${stats?.or_error ? 'err-text' : ''}`}>{stats?.or_error ? (stats.or_error.includes('не задан') ? 'нет ключа' : 'не удалось узнать') : 'сценарии и идеи'}</div>
+            </>
+          )}
         </div>
         <div className="stat">
           <div className="stat-label">Потрачено сегодня</div>
           <div className="stat-val">{stats ? usd(stats.today.usd) : <span className="skel-inline" />}</div>
-          <div className="hint">за неделю {stats ? usd(stats.week.usd) : '…'}</div>
+          <div className="hint">{stats?.or_error === 'kie' ? `роликов: ${stats?.counts?.done || 0}` : `за неделю ${stats ? usd(stats.week.usd) : '…'}`}</div>
         </div>
         <div className="stat">
           <div className="stat-label">Средний ролик</div>

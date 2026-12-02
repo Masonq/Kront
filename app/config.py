@@ -22,6 +22,13 @@ VIDEO_MODELS = {
     "kling3": {"label": "Kling 3.0", "note": "Плавное движение, звук без точной речи", "credits": 114, "speech": False},
 }
 
+KIE_LLM_MODELS = {
+    "gemini-3.1-pro": "Gemini 3.1 Pro — лучший для сценариев",
+    "gemini-3-pro": "Gemini 3 Pro",
+    "gpt-5-2": "GPT-5.2",
+    "claude-opus-4-5": "Claude Opus 4.5",
+}
+
 IMAGE_MODELS = {
     "nano-banana-pro": {"label": "Nano Banana Pro", "credits": 18},
     "nano-banana-2": {"label": "Nano Banana 2", "credits": 8},
@@ -71,6 +78,8 @@ DEFAULT_SETTINGS = {
     "public_url": "",
     "kie_key": "",
     "openrouter_key": "",
+    "llm_provider": "kie",
+    "kie_llm_model": "gemini-3.1-pro",
     "llm_model": "anthropic/claude-sonnet-4.5",
     "image_model": "nano-banana-pro",
     "video_model": "veo3_fast",

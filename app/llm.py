@@ -11,9 +11,54 @@ class LLMError(Exception):
     pass
 
 
+async def _kie_chat(messages, pid, what, json_mode, effort="high"):
+    key = db.get_setting("kie_key").strip()
+    if not key:
+        raise LLMError("Не задан ключ Kie.ai (Настройки → Ключи)")
+    model = db.get_setting("kie_llm_model") or "gemini-3.1-pro"
+    msgs = [{"role": m["role"], "content": [{"type": "text", "text": m["content"]}]} for m in messages]
+    body = {"messages": msgs, "stream": False, "include_thoughts": False, "reasoning_effort": effort}
+    h = {"Authorization": f"Bearer {key}"}
+    urls = [f"https://api.kie.ai/{model}/v1/chat/completions", f"https://api.kie.ai/api/v1/{model}/v1/chat/completions"]
+    last = ""
+    async with httpx.AsyncClient(timeout=300) as c:
+        for u in urls:
+            r = await c.post(u, json=body, headers=h)
+            if r.status_code == 404:
+                last = f"Kie {model}: 404"
+                continue
+            text = r.text
+            if r.status_code != 200:
+                raise LLMError(f"Kie {model} {r.status_code}: {text[:300]}")
+            if "text/event-stream" in r.headers.get("content-type", "") or text.lstrip().startswith("data:"):
+                out = []
+                for line in text.splitlines():
+                    line = line.strip()
+                    if not line.startswith("data:") or line.endswith("[DONE]"):
+                        continue
+                    try:
+                        ch = json.loads(line[5:].strip())["choices"][0]
+                        out.append((ch.get("delta") or ch.get("message") or {}).get("content") or "")
+                    except Exception:
+                        pass
+                content = "".join(out)
+            else:
+                d = r.json()
+                if isinstance(d, dict) and d.get("code") not in (None, 200) and "choices" not in d:
+                    raise LLMError(f"Kie: {d.get('msg') or d}")
+                content = d["choices"][0]["message"]["content"]
+                if isinstance(content, list):
+                    content = "".join(x.get("text", "") for x in content if isinstance(x, dict))
+            db.add_spend(pid, "kie", what, credits=0)
+            return parse_json(content) if json_mode else content
+    raise LLMError(last or "Kie: чат недоступен")
+
+
 async def chat(messages, pid=None, what="llm", temperature=0.9, json_mode=True, max_tokens=4000):
     if db.get_setting("mock") == "1":
         return _mock(messages)
+    if (db.get_setting("llm_provider") or "kie") == "kie":
+        return await _kie_chat(messages, pid, what, json_mode, "low" if what == "ideas" else "high")
     key = db.get_setting("openrouter_key").strip()
     if not key:
         raise LLMError("Не задан ключ OpenRouter (Настройки → Ключи)")
@@ -86,6 +131,8 @@ def _mock(messages):
 
 async def balance():
     """Остаток на OpenRouter в $ (None, если ключа нет)."""
+    if (db.get_setting("llm_provider") or "kie") == "kie":
+        raise LLMError("kie")
     if db.get_setting("mock") == "1":
         return 10.0
     key = db.get_setting("openrouter_key").strip()

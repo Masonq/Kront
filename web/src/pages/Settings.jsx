@@ -27,7 +27,7 @@ export default function Settings({ onLogout }) {
     <div className="page narrow">
       <div className="page-head"><div><h1>Настройки</h1><div className="hint">Ключи, модели и расходы</div></div></div>
 
-      <Card title="Расходы" sub={`Баланс Kie: ${stats?.balance_usd != null ? usd(stats.balance_usd) : '—'} · OpenRouter: ${stats?.or_balance != null ? usd(stats.or_balance) : '—'}`}>
+      <Card title="Расходы" sub={`Баланс Kie: ${stats?.balance_usd != null ? usd(stats.balance_usd) : '—'}${stats?.or_error === 'kie' ? '' : ` · OpenRouter: ${stats?.or_balance != null ? usd(stats.or_balance) : '—'}`}`}>
         <div className="spend">
           <div><span className="hint">Сегодня</span><b>{stats ? usd(stats.today.usd) : '…'}</b></div>
           <div><span className="hint">7 дней</span><b>{stats ? usd(stats.week.usd) : '…'}</b></div>
@@ -46,18 +46,31 @@ export default function Settings({ onLogout }) {
       </Card>
 
       <Card title="Ключи API" sub="Хранятся только на твоём сервере">
-        <Field label="Kie.ai" hint="Картинки, видео и озвучка. kie.ai → API Keys">
+        <Field label="Kie.ai" hint="Сценарии, картинки, видео и озвучка. kie.ai → API Keys">
           <input className="input mono" value={s.kie_key} onChange={(e) => set('kie_key')(e.target.value)} placeholder="Вставь ключ" autoComplete="off" />
         </Field>
-        <Field label="OpenRouter" hint="Сценарии и идеи. openrouter.ai → Keys">
-          <input className="input mono" value={s.openrouter_key} onChange={(e) => set('openrouter_key')(e.target.value)} placeholder="sk-or-…" autoComplete="off" />
-        </Field>
+        {s.llm_provider === 'openrouter' && (
+          <Field label="OpenRouter" hint="openrouter.ai → Keys">
+            <input className="input mono" value={s.openrouter_key} onChange={(e) => set('openrouter_key')(e.target.value)} placeholder="sk-or-…" autoComplete="off" />
+          </Field>
+        )}
       </Card>
 
       <Card title="Модели">
-        <Field label="Сценарист (OpenRouter)" hint="Любая модель OpenRouter, например anthropic/claude-sonnet-4.5">
-          <input className="input mono" value={s.llm_model} onChange={(e) => set('llm_model')(e.target.value)} />
+        <Field label="Кто пишет сценарии" hint={s.llm_provider === 'kie' ? 'Списывается с баланса Kie — отдельный ключ не нужен' : 'Нужен ключ и баланс OpenRouter'}>
+          <Seg value={s.llm_provider} onChange={set('llm_provider')} options={[['kie', 'Через Kie'], ['openrouter', 'OpenRouter']]} />
         </Field>
+        {s.llm_provider === 'kie' ? (
+          <Field label="Модель сценариста">
+            <select className="input" value={s.kie_llm_model} onChange={(e) => set('kie_llm_model')(e.target.value)}>
+              {Object.entries(meta.kie_llm_models).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </Field>
+        ) : (
+          <Field label="Модель OpenRouter" hint="Например anthropic/claude-sonnet-4.5">
+            <input className="input mono" value={s.llm_model} onChange={(e) => set('llm_model')(e.target.value)} />
+          </Field>
+        )}
         <Field label="Картинки">
           <select className="input" value={s.image_model} onChange={(e) => set('image_model')(e.target.value)}>
             {Object.entries(meta.image_models).map(([k, m]) => <option key={k} value={k}>{m.label} — {usd(m.credits * 0.005)} за картинку</option>)}
