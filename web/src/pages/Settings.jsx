@@ -1,0 +1,91 @@
+import React, { useEffect, useState } from 'react'
+import { IconDeviceFloppy, IconPlayerPlay, IconLogout } from '@tabler/icons-react'
+import { get, put, usd } from '../api.js'
+import { Btn, Card, Field, Seg, Toggle, useToast } from '../ui.jsx'
+
+export default function Settings({ onLogout }) {
+  const toast = useToast()
+  const [s, setS] = useState(null)
+  const [meta, setMeta] = useState(null)
+  const [stats, setStats] = useState(null)
+  const [dirty, setDirty] = useState({})
+  useEffect(() => {
+    get('/settings').then(setS)
+    get('/meta').then(setMeta)
+    get('/stats').then(setStats).catch(() => {})
+  }, [])
+  if (!s || !meta) return <div className="page narrow"><div className="skel" style={{ height: 400 }} /></div>
+  const set = (k) => (v) => { setS((x) => ({ ...x, [k]: v })); setDirty((d) => ({ ...d, [k]: true })) }
+  const save = async () => {
+    const body = {}
+    Object.keys(dirty).forEach((k) => { body[k] = s[k] })
+    try { await put('/settings', body); setDirty({}); toast('Сохранено'); get('/stats').then(setStats).catch(() => {}) } catch (e) { toast(e.message, 'err') }
+  }
+  const max = Math.max(0.01, ...(stats?.series || []).map((x) => x.usd))
+
+  return (
+    <div className="page narrow">
+      <div className="page-head"><div><h1>Настройки</h1><div className="hint">Ключи, модели и расходы</div></div></div>
+
+      <Card title="Расходы" sub={stats?.balance_usd != null ? `Баланс Kie: ${usd(stats.balance_usd)}` : stats?.balance_error || ''}>
+        <div className="spend">
+          <div><span className="hint">Сегодня</span><b>{stats ? usd(stats.today.usd) : '…'}</b></div>
+          <div><span className="hint">7 дней</span><b>{stats ? usd(stats.week.usd) : '…'}</b></div>
+          <div><span className="hint">30 дней</span><b>{stats ? usd(stats.month.usd) : '…'}</b></div>
+        </div>
+        {stats && (
+          <div className="chart">
+            {stats.series.map((x) => (
+              <div key={x.ts} className="chart-col" title={`${new Date(x.ts * 1000).toLocaleDateString('ru-RU')}: ${usd(x.usd)}, роликов ${x.videos}`}>
+                <div className="chart-bar"><i style={{ height: `${(x.usd / max) * 100}%` }} /></div>
+                <span>{new Date((x.ts - 1) * 1000).getDate()}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card title="Ключи API" sub="Хранятся только на твоём сервере">
+        <Field label="Kie.ai" hint="Картинки, видео и озвучка. kie.ai → API Keys">
+          <input className="input mono" value={s.kie_key} onChange={(e) => set('kie_key')(e.target.value)} placeholder="Вставь ключ" autoComplete="off" />
+        </Field>
+        <Field label="OpenRouter" hint="Сценарии и идеи. openrouter.ai → Keys">
+          <input className="input mono" value={s.openrouter_key} onChange={(e) => set('openrouter_key')(e.target.value)} placeholder="sk-or-…" autoComplete="off" />
+        </Field>
+      </Card>
+
+      <Card title="Модели">
+        <Field label="Сценарист (OpenRouter)" hint="Любая модель OpenRouter, например anthropic/claude-sonnet-4.5">
+          <input className="input mono" value={s.llm_model} onChange={(e) => set('llm_model')(e.target.value)} />
+        </Field>
+        <Field label="Картинки">
+          <select className="input" value={s.image_model} onChange={(e) => set('image_model')(e.target.value)}>
+            {Object.entries(meta.image_models).map(([k, m]) => <option key={k} value={k}>{m.label} — {usd(m.credits * 0.005)} за картинку</option>)}
+          </select>
+        </Field>
+        <Field label="Видео по умолчанию">
+          <select className="input" value={s.video_model} onChange={(e) => set('video_model')(e.target.value)}>
+            {Object.entries(meta.video_models).map(([k, m]) => <option key={k} value={k}>{m.label} — ≈ {usd(m.credits * 0.005)} за сцену</option>)}
+          </select>
+        </Field>
+        <Field label="Качество видео"><Seg value={s.resolution} onChange={set('resolution')} options={[['720p', '720p'], ['1080p', '1080p']]} /></Field>
+        <Field label="Голос рассказчика (факты)" right={<a className="link-btn" href={`https://static.aiquickdraw.com/elevenlabs/voice/${s.narrator_voice}.mp3`} target="_blank" rel="noreferrer"><IconPlayerPlay size={15} />Послушать</a>}>
+          <select className="input" value={s.narrator_voice} onChange={(e) => set('narrator_voice')(e.target.value)}>
+            {Object.entries(meta.voices).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </Field>
+      </Card>
+
+      <Card title="Доступ">
+        <Field label="Адрес панели" hint="Нужен, чтобы Kie и Instagram могли забрать картинки и ролики">
+          <input className="input mono" value={s.public_url} onChange={(e) => set('public_url')(e.target.value)} placeholder="https://…" />
+        </Field>
+        <Field label="Новый пароль"><input className="input" type="password" value={dirty.password ? s.password : ''} onChange={(e) => set('password')(e.target.value)} placeholder="Оставь пустым, чтобы не менять" /></Field>
+        <Toggle value={s.mock === '1'} onChange={(v) => set('mock')(v ? '1' : '0')} label="Тестовый режим" hint="Без запросов к ИИ: цветные заглушки вместо картинок и видео. Бесплатно, для проверки" />
+        <Btn kind="ghost" icon={IconLogout} onClick={onLogout}>Выйти</Btn>
+      </Card>
+
+      {Object.keys(dirty).length > 0 && <div className="sticky-save"><span className="hint">Есть изменения</span><Btn kind="primary" icon={IconDeviceFloppy} onClick={save}>Сохранить</Btn></div>}
+    </div>
+  )
+}

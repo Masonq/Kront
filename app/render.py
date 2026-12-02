@@ -1,0 +1,298 @@
+"""Склейка ролика: нормализация клипов, субтитры (ASS), заголовок, водяной знак, звук."""
+import difflib
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from .config import FONTS_DIR
+
+W, H, FPS = 1080, 1920, 30
+
+
+def run(cmd):
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise RuntimeError("ffmpeg: " + (p.stderr or "")[-600:])
+    return p
+
+
+def duration(path):
+    p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)],
+                       capture_output=True, text=True)
+    try:
+        return float(json.loads(p.stdout)["format"]["duration"])
+    except Exception:
+        return 0.0
+
+
+def has_audio(path):
+    p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(path)],
+                       capture_output=True, text=True)
+    return bool(p.stdout.strip())
+
+
+def speech_span(path, noise="-30dB", min_sil=0.25):
+    """Начало и конец звучащей части (по тишине). None если звука нет."""
+    if not has_audio(path):
+        return None
+    total = duration(path)
+    p = subprocess.run(["ffmpeg", "-v", "info", "-i", str(path), "-af", f"silencedetect=n={noise}:d={min_sil}", "-f", "null", "-"],
+                       capture_output=True, text=True)
+    starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", p.stderr)]
+    ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", p.stderr)]
+    sils = []
+    for i, s in enumerate(starts):
+        e = ends[i] if i < len(ends) else total
+        sils.append((s, e))
+    if not sils:
+        return (0.0, total)
+    a, b = 0.0, total
+    if sils[0][0] <= 0.05:
+        a = sils[0][1]
+    if sils[-1][1] >= total - 0.05:
+        b = sils[-1][0]
+    if b - a < 0.2:
+        return None
+    return (a, b)
+
+
+def normalize(src, dst, start=0.0, end=None, target=None, mute=False):
+    """Клип -> 1080x1920@30, стерео 48к. target: точная длина (обрезка или стоп-кадр)."""
+    end = end if end is not None else duration(src)
+    seg = max(0.3, end - start)
+    out_len = target or seg
+    pad = max(0.0, out_len - seg)
+    vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1"
+          + (f",tpad=stop_mode=clone:stop_duration={pad:.3f}" if pad > 0.01 else ""))
+    cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{seg:.3f}", "-i", str(src)]
+    if mute or not has_audio(src):
+        cmd += ["-f", "lavfi", "-t", f"{out_len:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
+                "-map", "0:v", "-map", "1:a"]
+        af = None
+    else:
+        cmd += ["-map", "0:v", "-map", "0:a"]
+        af = f"aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{out_len:.3f},afade=t=out:st={max(0, out_len - 0.06):.3f}:d=0.06"
+    cmd += ["-vf", vf]
+    if af:
+        cmd += ["-af", af]
+    cmd += ["-t", f"{out_len:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", str(dst)]
+    run(cmd)
+    return out_len
+
+
+# ---------- тайминги слов ----------
+_whisper = None
+
+
+def _whisper_model():
+    global _whisper
+    if _whisper is None:
+        try:
+            from faster_whisper import WhisperModel  # type: ignore
+            _whisper = WhisperModel("base", device="cpu", compute_type="int8")
+        except Exception:
+            _whisper = False
+    return _whisper
+
+
+def _norm(w):
+    return re.sub(r"[^\wа-яё]", "", w.lower().replace("ё", "е"))
+
+
+def word_times(text, audio_path, span, lang):
+    """Тайминги слов фразы: whisper (если есть) + выравнивание по тексту, иначе пропорционально."""
+    words = text.split()
+    if not words:
+        return []
+    a, b = span
+    m = _whisper_model()
+    if m:
+        try:
+            segs, _ = m.transcribe(str(audio_path), language=lang, word_timestamps=True, vad_filter=False)
+            rec = [(w.word.strip(), w.start, w.end) for s in segs for w in (s.words or [])]
+            if rec:
+                sm = difflib.SequenceMatcher(a=[_norm(w) for w in words], b=[_norm(r[0]) for r in rec], autojunk=False)
+                times = [None] * len(words)
+                for blk in sm.get_matching_blocks():
+                    for k in range(blk.size):
+                        times[blk.a + k] = (rec[blk.b + k][1], rec[blk.b + k][2])
+                if sum(1 for t in times if t) >= max(1, len(words) // 2):
+                    return _fill(words, times, a, b)
+        except Exception:
+            pass
+    return _fill(words, [None] * len(words), a, b)
+
+
+def _fill(words, times, a, b):
+    # пропорциональная раскладка для пропусков, с опорой на найденные точки
+    weights = [len(w) + 2 for w in words]
+    res = list(times)
+    i = 0
+    n = len(words)
+    while i < n:
+        if res[i] is not None:
+            i += 1
+            continue
+        j = i
+        while j < n and res[j] is None:
+            j += 1
+        left = res[i - 1][1] if i > 0 else a
+        right = res[j][0] if j < n else b
+        if right <= left:
+            right = left + 0.25 * (j - i)
+        tot = sum(weights[i:j])
+        t = left
+        for k in range(i, j):
+            d = (right - left) * weights[k] / tot
+            res[k] = (t, t + d)
+            t += d
+        i = j
+    return [(w, max(a, s), min(max(e, s + 0.12), b + 0.4)) for w, (s, e) in zip(words, res)]
+
+
+# ---------- ASS ----------
+def _ts(t):
+    t = max(0, t)
+    h = int(t // 3600)
+    m = int(t % 3600 // 60)
+    s = t % 60
+    return f"{h}:{m:02d}:{s:05.2f}"
+
+
+def _esc(t):
+    return t.replace("\\", "").replace("{", "(").replace("}", ")").replace("\n", " ")
+
+
+def _wrap(text, max_chars):
+    words, lines, cur = text.split(), [], ""
+    for w in words:
+        if cur and len(cur) + 1 + len(w) > max_chars:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = (cur + " " + w).strip()
+    if cur:
+        lines.append(cur)
+    return "\\N".join(lines)
+
+
+def build_ass(path, total, top_text, sub_events, mode, handle="", wm_pos="bottom", wm_opacity=0.55):
+    """sub_events: список (word, start, end, speaker_idx)."""
+    alpha = f"&H{int(255 * (1 - wm_opacity)):02X}&"
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Top,KadroTitle,92,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,7,0,8,36,36,140,1
+Style: Word,KadroCaps,165,&H00FFFFFF,&H00FFFFFF,&H00000000,&H78000000,0,0,0,0,100,100,1,0,1,6,4,2,60,60,420,1
+Style: Phrase,KadroCaps,104,&H00FFFFFF,&H00FFFFFF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,6,3,2,50,50,330,1
+Style: Mark,KadroSub,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,2,0,2,40,40,150,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    ev = []
+    if top_text:
+        wrapped = _wrap(_esc(top_text), 22)
+        longest = max(len(x) for x in wrapped.split("\\N"))
+        fs = max(64, min(118, int(1000 / (longest * 0.42))))
+        ev.append(f"Dialogue: 2,{_ts(0)},{_ts(total)},Top,,0,0,0,,{{\\fs{fs}}}{wrapped}")
+    if mode == "word":
+        for w, s, e, _ in sub_events:
+            txt = _esc(w.upper())
+            ev.append(f"Dialogue: 1,{_ts(s)},{_ts(e)},Word,,0,0,0,,{{\\fscx118\\fscy118\\t(0,90,\\fscx100\\fscy100)}}{txt}")
+    elif mode == "phrase":
+        # группы по 1–4 слова, разрыв на знаках препинания и смене говорящего
+        groups, cur = [], []
+        for item in sub_events:
+            if cur and (len(cur) >= 4 or item[3] != cur[-1][3] or len(" ".join(x[0] for x in cur + [item])) > 22):
+                groups.append(cur)
+                cur = []
+            cur.append(item)
+            if re.search(r"[.,!?…:;—]$", item[0]):
+                groups.append(cur)
+                cur = []
+        if cur:
+            groups.append(cur)
+        for gi, g in enumerate(groups):
+            s = g[0][1]
+            e = g[-1][2]
+            if gi + 1 < len(groups):
+                e = min(max(e, s + 0.35), groups[gi + 1][0][1])
+            txt = _wrap(_esc(" ".join(x[0] for x in g).upper()), 20)
+            ev.append(f"Dialogue: 1,{_ts(s)},{_ts(e)},Phrase,,0,0,0,,{{\\fad(40,0)\\fscx108\\fscy108\\t(0,80,\\fscx100\\fscy100)}}{txt}")
+    if handle:
+        mv = 150 if wm_pos == "bottom" else 0
+        al = "\\an2" if wm_pos == "bottom" else "\\an8"
+        pos = "" if wm_pos == "bottom" else "\\pos(540,300)"
+        ev.append(f"Dialogue: 0,{_ts(0)},{_ts(total)},Mark,,0,0,{mv},,{{{al}{pos}\\1a{alpha}\\3a{alpha}}}{_esc(handle)}")
+    Path(path).write_text(head + "\n".join(ev) + "\n", encoding="utf-8")
+
+
+def concat(parts, dst):
+    lst = Path(dst).with_suffix(".txt")
+    lst.write_text("".join(f"file '{Path(p).resolve()}'\n" for p in parts))
+    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(dst)])
+    lst.unlink(missing_ok=True)
+
+
+def is_silent(path):
+    p = subprocess.run(["ffmpeg", "-v", "info", "-i", str(path), "-af", "volumedetect", "-vn", "-f", "null", "-"],
+                       capture_output=True, text=True)
+    m = re.search(r"max_volume: (-?[\d.]+|-inf) dB", p.stderr)
+    if not m or m.group(1) == "-inf":
+        return True
+    return float(m.group(1)) < -70
+
+
+def finalize(video, ass_path, dst, logo=None, wm_pos="bottom", wm_opacity=0.55, narration=None, bed_volume=1.0):
+    inputs = ["-i", str(video)]
+    fc = []
+    vlast = "0:v"
+    fontsdir = str(FONTS_DIR).replace(":", "\\:")
+    assp = str(ass_path).replace(":", "\\:").replace("'", "\\'")
+    if logo and Path(logo).exists():
+        inputs += ["-i", str(logo)]
+        y = "H-h-235" if wm_pos == "bottom" else "190"
+        fc.append(f"[1:v]scale=150:-1,format=rgba,colorchannelmixer=aa={wm_opacity}[lg]")
+        fc.append(f"[{vlast}][lg]overlay=(W-w)/2:{y}[v1]")
+        vlast = "v1"
+    fc.append(f"[{vlast}]ass='{assp}':fontsdir='{fontsdir}'[v]")
+    a_in = "0:a"
+    if narration:
+        idx = 2 if (logo and Path(logo).exists()) else 1
+        inputs += ["-i", str(narration)]
+        fc.append(f"[0:a]volume={bed_volume}[bed];[{idx}:a]aresample=48000,aformat=channel_layouts=stereo[nar];"
+                  f"[bed][nar]amix=inputs=2:duration=first:normalize=0[mix]")
+        a_in = "mix"
+    if narration or not is_silent(video):
+        fc.append(f"[{a_in}]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]")
+    else:
+        fc.append(f"[{a_in}]anull[a]")
+    run(["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+         "-c:a", "aac", "-b:a", "192k", str(dst)])
+
+
+def cover(video, dst, at=0.5):
+    run(["ffmpeg", "-y", "-v", "error", "-ss", f"{at:.2f}", "-i", str(video), "-frames:v", "1", "-vf", "scale=540:-1", "-q:v", "4", str(dst)])
+
+
+def concat_audio(parts, dst):
+    """parts: [(path|None, length)] -> один wav с паузами."""
+    inputs, fc = [], []
+    for i, (p, ln) in enumerate(parts):
+        if p:
+            inputs += ["-i", str(p)]
+        else:
+            inputs += ["-f", "lavfi", "-t", f"{ln:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+        fc.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{ln:.3f}[a{i}]")
+    fc.append("".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[out]")
+    run(["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(fc), "-map", "[out]", str(dst)])

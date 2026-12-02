@@ -1,0 +1,520 @@
+import asyncio
+import hashlib
+import secrets
+import shutil
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import autopilot, db, kie, llm, pipeline, prompts, publish, render
+from .config import (FORMATS, IMAGE_MODELS, LANGS, MEDIA_DIR, SECRET_KEYS, STYLES, VIDEO_MODELS, VOICES, WEB_DIST)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    import os
+    init_pw = os.environ.get("KADRO_INIT_PASSWORD", "").strip()
+    if init_pw and not db.get_setting("password"):
+        db.set_setting("password", _hash(init_pw))
+    if not db.get_setting("public_url") and os.environ.get("KADRO_PUBLIC_URL"):
+        db.set_setting("public_url", os.environ["KADRO_PUBLIC_URL"])
+    pipeline.resume_all()
+    t = asyncio.create_task(autopilot.loop())
+    yield
+    t.cancel()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+COOKIE = "kadro_s"
+
+
+# ---------- auth ----------
+def _hash(pw):
+    return hashlib.sha256(("kadro:" + pw).encode()).hexdigest()
+
+
+def authed(req: Request):
+    tok = req.cookies.get(COOKIE)
+    return bool(tok and db.q1("SELECT token FROM sessions WHERE token=?", (tok,)))
+
+
+@app.middleware("http")
+async def guard(req: Request, call_next):
+    path = req.url.path
+    open_paths = ("/api/state", "/api/login", "/api/setup", "/api/oauth/tiktok")
+    if path.startswith("/api/") and not path.startswith(open_paths) and not authed(req):
+        return JSONResponse({"detail": "auth"}, status_code=401)
+    resp = await call_next(req)
+    if path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _session(resp):
+    tok = secrets.token_urlsafe(32)
+    db.ex("INSERT INTO sessions(token,created) VALUES(?,?)", (tok, time.time()))
+    resp.set_cookie(COOKIE, tok, max_age=3600 * 24 * 365, httponly=True, samesite="lax", secure=True)
+    return resp
+
+
+@app.get("/api/state")
+async def state(req: Request):
+    return {"setup": not db.get_setting("password"), "authed": authed(req)}
+
+
+@app.post("/api/setup")
+async def setup(body: dict):
+    if db.get_setting("password"):
+        raise HTTPException(400, "Пароль уже задан")
+    pw = (body.get("password") or "").strip()
+    if len(pw) < 6:
+        raise HTTPException(400, "Минимум 6 символов")
+    db.set_setting("password", _hash(pw))
+    return _session(JSONResponse({"ok": True}))
+
+
+@app.post("/api/login")
+async def login(body: dict):
+    await asyncio.sleep(0.4)
+    if _hash((body.get("password") or "").strip()) != db.get_setting("password"):
+        raise HTTPException(401, "Неверный пароль")
+    return _session(JSONResponse({"ok": True}))
+
+
+@app.post("/api/logout")
+async def logout(req: Request):
+    db.ex("DELETE FROM sessions WHERE token=?", (req.cookies.get(COOKIE, ""),))
+    r = JSONResponse({"ok": True})
+    r.delete_cookie(COOKIE)
+    return r
+
+
+# ---------- справочники ----------
+@app.get("/api/meta")
+async def meta():
+    return {"formats": FORMATS, "styles": {k: v["label"] for k, v in STYLES.items()}, "video_models": VIDEO_MODELS,
+            "image_models": IMAGE_MODELS, "voices": VOICES, "langs": {"ru": "Русский", "en": "English"}}
+
+
+# ---------- проекты ----------
+def _card(p):
+    return {
+        "id": p["id"], "created": p["created"], "updated": p["updated"], "format": p["format"], "style": p["style"],
+        "lang": p["lang"], "title": p["title"] or p["idea"][:60] or "Без названия", "status": p["status"], "stage": p["stage"],
+        "review": p["review"], "progress": p["progress"], "error": p["error"], "cover": pipeline.media_rel(p["cover"]),
+        "final": pipeline.media_rel(p["final"]), "duration": p["duration"], "credits": p["credits"], "usd": p["usd"],
+        "autopilot": bool(p["autopilot"]), "video_model": p["video_model"],
+    }
+
+
+@app.get("/api/projects")
+async def projects(status: str = ""):
+    rows = db.q("SELECT * FROM projects ORDER BY id DESC LIMIT 300")
+    out = []
+    for r in rows:
+        r["script"], r["opts"] = {}, {}
+        if not r["cover"]:
+            fr = db.q1("SELECT path FROM assets WHERE project_id=? AND kind='frame' AND status='done' ORDER BY key LIMIT 1", (r["id"],))
+            r["cover"] = fr["path"] if fr else ""
+        out.append(_card(r))
+    pubs = {}
+    for pr in db.q("SELECT project_id, platform, status FROM publications"):
+        pubs.setdefault(pr["project_id"], {})[pr["platform"]] = pr["status"]
+    for c in out:
+        c["pubs"] = pubs.get(c["id"], {})
+    return out
+
+
+@app.post("/api/projects")
+async def create(body: dict):
+    fmt = body.get("format") if body.get("format") in FORMATS else "meme"
+    style = body.get("style") if body.get("style") in STYLES else "pixar"
+    lang = body.get("lang") if body.get("lang") in LANGS else "ru"
+    vm = body.get("video_model") if body.get("video_model") in VIDEO_MODELS else None
+    opts = {k: body[k] for k in ("mat", "voice", "sub_mode") if k in body}
+    pid = pipeline.create_project(fmt, style, lang, (body.get("idea") or "").strip(), vm,
+                                  review_script=bool(body.get("review_script", True)),
+                                  review_frames=bool(body.get("review_frames", False)),
+                                  publish_auto=bool(body.get("publish_auto", False)), opts=opts)
+    return {"id": pid}
+
+
+@app.get("/api/projects/{pid}")
+async def get_project(pid: int):
+    p = db.project(pid)
+    if not p:
+        raise HTTPException(404)
+    card = _card(p)
+    card.update({"idea": p["idea"], "script": p["script"], "opts": {k: v for k, v in p["opts"].items() if k != "render_sig"},
+                 "review_script": bool(p["review_script"]), "review_frames": bool(p["review_frames"]),
+                 "publish_auto": bool(p["publish_auto"])})
+    card["assets"] = [{"kind": a["kind"], "key": a["key"], "status": a["status"], "url": pipeline.media_rel(a["path"]),
+                       "error": a["error"], "credits": a["credits"], "attempts": a["attempts"]} for a in db.assets(pid)]
+    card["events"] = db.q("SELECT ts, level, text FROM events WHERE project_id=? ORDER BY id DESC LIMIT 60", (pid,))
+    card["pubs"] = publish.status(pid)
+    card["running"] = pid in pipeline._running
+    return card
+
+
+@app.put("/api/projects/{pid}/script")
+async def save_script(pid: int, body: dict):
+    p = db.project(pid)
+    if not p:
+        raise HTTPException(404)
+    if pid in pipeline._running:
+        raise HTTPException(409, "Ролик сейчас генерируется — дождись паузы")
+    sc = pipeline._clean_script(body.get("script") or {}, p["format"])
+    db.update_project(pid, script=sc, title=sc.get("title") or p["title"])
+    db.log(pid, "Сценарий изменён вручную")
+    if p["status"] == "done":
+        # перегенерируется только то, что поменялось
+        pipeline.kick(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/rescript")
+async def rescript(pid: int, body: dict):
+    p = db.project(pid)
+    if pid in pipeline._running:
+        raise HTTPException(409, "Ролик сейчас генерируется")
+    opts = p["opts"]
+    opts.pop("ok_script", None)
+    opts.pop("ok_frames", None)
+    if body.get("idea") is not None:
+        db.update_project(pid, idea=body["idea"])
+    db.update_project(pid, script={}, opts=opts, review_script=1)
+    pipeline.kick(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/approve")
+async def approve(pid: int, body: dict):
+    pipeline.approve(pid, body.get("what", "script"))
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/regen")
+async def regen(pid: int, body: dict):
+    pipeline.regenerate(pid, body["kind"], body["key"])
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/retry")
+async def retry(pid: int):
+    pipeline.retry(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/stop")
+async def stop(pid: int):
+    pipeline.stop(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/options")
+async def options(pid: int, body: dict):
+    """Правки финала без перегенерации: подпись сверху, текст поста, субтитры, автопубликация."""
+    p = db.project(pid)
+    sc = p["script"]
+    for k in ("top_text", "caption"):
+        if k in body:
+            sc[k] = str(body[k])
+    if "hashtags" in body:
+        sc["hashtags"] = [h.strip().lstrip("#") for h in body["hashtags"] if h.strip()]
+    opts = p["opts"]
+    if "sub_mode" in body:
+        opts["sub_mode"] = body["sub_mode"]
+    kw = {"script": sc, "opts": opts}
+    if "publish_auto" in body:
+        kw["publish_auto"] = int(bool(body["publish_auto"]))
+    db.update_project(pid, **kw)
+    if p["status"] == "done" and ("top_text" in body or "sub_mode" in body):
+        pipeline.kick(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/publish")
+async def do_publish(pid: int, body: dict):
+    targets = [t for t in body.get("platforms", []) if t in publish.PLATFORMS]
+    asyncio.create_task(publish.publish_all(pid, targets or None))
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{pid}")
+async def delete(pid: int):
+    p = db.project(pid)
+    if not p:
+        return {"ok": True}
+    pipeline.stop(pid)
+    shutil.rmtree(MEDIA_DIR / f"{p['id']}_{p['secret']}", ignore_errors=True)
+    for t in ("assets", "events", "publications"):
+        db.ex(f"DELETE FROM {t} WHERE project_id=?", (pid,))
+    db.ex("DELETE FROM projects WHERE id=?", (pid,))
+    return {"ok": True}
+
+
+@app.post("/api/ideas")
+async def ideas(body: dict):
+    fmt = body.get("format") or ""
+    d = await llm.chat(prompts.ideas_messages(fmt, body.get("style") or "", body.get("lang") or "ru", body.get("topic") or ""), None, "ideas", 1.0)
+    items = d.get("ideas", [])
+    items.sort(key=lambda i: -float(i.get("score") or 0))
+    return items
+
+
+# ---------- настройки ----------
+@app.get("/api/settings")
+async def get_settings():
+    s = db.all_settings()
+    out = {}
+    for k, v in s.items():
+        if k.startswith("ap_slot_"):
+            continue
+        out[k] = ("•" * 8 if v else "") if k in SECRET_KEYS else v
+    return out
+
+
+@app.put("/api/settings")
+async def put_settings(body: dict):
+    for k, v in body.items():
+        if k == "password":
+            if v and not str(v).startswith("•"):
+                if len(str(v)) < 6:
+                    raise HTTPException(400, "Пароль минимум 6 символов")
+                db.set_setting("password", _hash(str(v)))
+            continue
+        if k in SECRET_KEYS and (str(v).startswith("•")):
+            continue
+        db.set_setting(k, str(v).strip() if isinstance(v, str) else v)
+    return {"ok": True}
+
+
+@app.get("/api/stats")
+async def stats():
+    try:
+        bal = await kie.balance()
+    except Exception as e:
+        bal = None
+        err = str(e)
+    else:
+        err = ""
+    now = time.time()
+    day = 86400
+    def sums(since):
+        r = db.q1("SELECT COALESCE(SUM(credits),0) c, COALESCE(SUM(usd),0) u FROM spend WHERE ts>=?", (since,))
+        return {"credits": round(r["c"], 1), "usd": round(r["u"] + r["c"] * 0.005, 2)}
+    tc, _ = autopilot.spent_today()
+    series = []
+    for i in range(13, -1, -1):
+        a = now - (i + 1) * day
+        b = now - i * day
+        r = db.q1("SELECT COALESCE(SUM(credits),0) c, COALESCE(SUM(usd),0) u FROM spend WHERE ts>=? AND ts<?", (a, b))
+        cnt = db.q1("SELECT COUNT(*) n FROM projects WHERE status='done' AND updated>=? AND updated<?", (a, b))["n"]
+        series.append({"ts": b, "usd": round(r["u"] + r["c"] * 0.005, 2), "videos": cnt})
+    counts = {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM projects GROUP BY status")}
+    avg = db.q1("SELECT AVG(credits*0.005+usd) a FROM projects WHERE status='done'")["a"] or 0
+    return {"balance": bal, "balance_usd": round(bal * 0.005, 2) if isinstance(bal, (int, float)) else None,
+            "balance_error": err, "today": sums(now - day), "week": sums(now - 7 * day), "month": sums(now - 30 * day),
+            "today_credits_cal": round(tc, 1), "series": series, "counts": counts, "avg_video_usd": round(avg, 2),
+            "running": len(pipeline._running)}
+
+
+# ---------- бренд ----------
+@app.post("/api/brand/logo")
+async def upload_logo(file: UploadFile):
+    d = MEDIA_DIR / "brand"
+    d.mkdir(exist_ok=True)
+    data = await file.read()
+    if len(data) > 8 * 1024 * 1024:
+        raise HTTPException(400, "Файл больше 8 МБ")
+    dst = d / f"logo_{int(time.time())}.png"
+    from PIL import Image
+    import io
+    im = Image.open(io.BytesIO(data)).convert("RGBA")
+    im.thumbnail((800, 800))
+    im.save(dst)
+    db.set_setting("brand_logo", pipeline.media_rel(dst))
+    return {"url": pipeline.media_rel(dst)}
+
+
+@app.post("/api/brand/logo/generate")
+async def gen_logo(body: dict):
+    """3 варианта логотипа-значка через Kie, круглая обрезка."""
+    name = (body.get("name") or db.get_setting("brand_name") or "").strip()
+    hint = (body.get("hint") or "").strip()
+    d = MEDIA_DIR / "brand"
+    d.mkdir(exist_ok=True)
+    looks = ["bold playful 3D mascot icon", "minimal flat vector emblem", "glossy cinematic film-reel style badge"]
+    model = db.get_setting("image_model") or "nano-banana-pro"
+
+    async def one(i, look):
+        prompt = (f"Logo icon for a short funny AI video channel named '{name}'. {hint}. {look}, "
+                  "centered single symbol on a solid flat background, high contrast, no small details, "
+                  + (f"may include the word '{name}' in bold readable letters" if name and i == 2 else "no text") +
+                  ", square, app-icon quality")
+        tid = await kie.create_task(model, {"prompt": prompt, "image_input": [], "aspect_ratio": "1:1", "output_format": "png",
+                                            "resolution": "1K"})
+        urls, cr = await kie.poll(tid, 600)
+        raw = d / f"gen_{int(time.time())}_{i}.png"
+        await kie.download(urls[0], raw)
+        db.add_spend(None, "kie", "logo", credits=cr)
+        from PIL import Image, ImageDraw
+        im = Image.open(raw).convert("RGBA").resize((800, 800))
+        mask = Image.new("L", im.size, 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, 799, 799), fill=255)
+        im.putalpha(mask)
+        out = d / f"cand_{int(time.time())}_{i}.png"
+        im.save(out)
+        raw.unlink(missing_ok=True)
+        return pipeline.media_rel(out)
+
+    res = await asyncio.gather(*[one(i, l) for i, l in enumerate(looks)], return_exceptions=True)
+    ok = [r for r in res if isinstance(r, str)]
+    if not ok:
+        raise HTTPException(500, str(res[0]))
+    return ok
+
+
+@app.post("/api/brand/use")
+async def use_logo(body: dict):
+    db.set_setting("brand_logo", body.get("url", ""))
+    return {"ok": True}
+
+
+@app.post("/api/brand/preview")
+async def brand_preview():
+    """Кадр-пример с подписью, субтитрами и водяным знаком — бесплатно, локально."""
+    d = MEDIA_DIR / "brand"
+    d.mkdir(exist_ok=True)
+    s = db.all_settings()
+    src = None
+    last = db.q1("SELECT path FROM assets WHERE kind='frame' AND status='done' ORDER BY id DESC LIMIT 1")
+    if last and Path(last["path"]).exists():
+        src = last["path"]
+
+    def make():
+        base = d / "pv_base.mp4"
+        if src:
+            render.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", src, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                        "-t", "2", "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(base)])
+        else:
+            render.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "gradients=s=1080x1920:c0=0x2b2140:c1=0x0e5a6b:d=2",
+                        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", str(base)])
+        mode = s.get("sub_mode") if s.get("sub_mode") in ("word", "phrase") else "phrase"
+        ev = [("Пример", 0, 2, 0)] if mode == "word" else [("Вот", 0, 1, 0), ("так", 0.3, 1, 0), ("выглядят", 0.6, 1.5, 0), ("субтитры", 1.0, 2, 0)]
+        ass = d / "pv.ass"
+        render.build_ass(ass, 2, "Тот самый глава семьи", ev, mode, s.get("brand_handle", ""), s.get("watermark_pos", "bottom"),
+                         float(s.get("watermark_opacity") or 0.55))
+        logo = s.get("brand_logo")
+        lp = (MEDIA_DIR / logo.split("/media/", 1)[1]) if logo and "/media/" in logo else None
+        out = d / "pv.mp4"
+        render.finalize(base, ass, out, lp, s.get("watermark_pos", "bottom"), float(s.get("watermark_opacity") or 0.55))
+        jpg = d / f"preview_{int(time.time())}.jpg"
+        for old in d.glob("preview_*.jpg"):
+            old.unlink(missing_ok=True)
+        render.run(["ffmpeg", "-y", "-v", "error", "-ss", "1.2", "-i", str(out), "-frames:v", "1", "-vf", "scale=540:-1", str(jpg)])
+        return pipeline.media_rel(jpg)
+
+    return {"url": await asyncio.to_thread(make)}
+
+
+# ---------- каналы ----------
+@app.get("/api/channels")
+async def channels():
+    s = db.all_settings()
+    return {
+        "telegram": {"ok": publish.configured("telegram", s), "chats": s["tg_chat_ids"]},
+        "youtube": {"ok": publish.configured("youtube", s), "has_client": bool(s["yt_client_id"] and s["yt_client_secret"]),
+                    "name": db.get_setting("yt_channel_name"), "privacy": s["yt_privacy"]},
+        "instagram": {"ok": publish.configured("instagram", s), "username": db.get_setting("ig_username")},
+        "tiktok": {"ok": publish.configured("tiktok", s), "has_client": bool(s["tt_client_key"] and s["tt_client_secret"]),
+                   "mode": s["tt_mode"], "redirect": publish.tt_redirect()},
+        "targets": [t for t in s["publish_targets"].split(",") if t],
+    }
+
+
+@app.post("/api/channels/telegram/test")
+async def tg_test():
+    import httpx
+    s = db.all_settings()
+    res = []
+    for chat in [c.strip() for c in s["tg_chat_ids"].replace("\n", ",").split(",") if c.strip()]:
+        async with httpx.AsyncClient(timeout=20) as c:
+            r = (await c.get(f"https://api.telegram.org/bot{s['tg_bot_token']}/getChat", params={"chat_id": chat})).json()
+        res.append({"chat": chat, "ok": r.get("ok"), "title": (r.get("result") or {}).get("title") or r.get("description")})
+    return res
+
+
+@app.get("/api/channels/youtube/url")
+async def yt_url():
+    return {"url": publish.yt_auth_url()}
+
+
+@app.post("/api/channels/youtube/code")
+async def yt_code(body: dict):
+    try:
+        name = await publish.yt_exchange(body.get("url", ""))
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    return {"name": name}
+
+
+@app.post("/api/channels/instagram")
+async def ig_set(body: dict):
+    try:
+        u = await publish.ig_check((body.get("token") or "").strip())
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    return {"username": u}
+
+
+@app.post("/api/channels/{platform}/disconnect")
+async def disconnect(platform: str):
+    keys = {"youtube": ["yt_refresh_token", "yt_channel_name"], "instagram": ["ig_access_token", "ig_user_id", "ig_username"],
+            "tiktok": ["tt_refresh_token"], "telegram": ["tg_chat_ids"]}.get(platform, [])
+    for k in keys:
+        db.set_setting(k, "")
+    return {"ok": True}
+
+
+@app.get("/api/oauth/tiktok/start")
+async def tt_start(req: Request):
+    if not authed(req):
+        return RedirectResponse("/")
+    st = secrets.token_urlsafe(16)
+    db.set_setting("tt_state", st)
+    return RedirectResponse(publish.tt_auth_url(st))
+
+
+@app.get("/api/oauth/tiktok")
+async def tt_callback(code: str = "", state: str = "", error: str = ""):
+    if error or not code or state != db.get_setting("tt_state"):
+        return RedirectResponse("/channels?tiktok=error")
+    try:
+        await publish.tt_exchange(code)
+    except Exception:
+        return RedirectResponse("/channels?tiktok=error")
+    return RedirectResponse("/channels?tiktok=ok")
+
+
+# ---------- статика ----------
+app.mount("/media", StaticFiles(directory=MEDIA_DIR), name="media")
+if (WEB_DIST / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="assets")
+
+
+@app.get("/{path:path}")
+async def spa(path: str):
+    f = WEB_DIST / path
+    if path and f.is_file() and WEB_DIST in f.resolve().parents:
+        return FileResponse(f, headers={"Cache-Control": "public, max-age=3600"})
+    idx = WEB_DIST / "index.html"
+    if idx.exists():
+        return HTMLResponse(idx.read_text(), headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+    return HTMLResponse("<h1>Kadro</h1><p>Фронтенд не собран</p>")

@@ -1,0 +1,126 @@
+"""Промпты для сценариев, идей и генерации кадров/видео."""
+from .config import LANGS, STYLES
+
+SCRIPT_SCHEMA = """Return ONLY JSON:
+{
+ "title": "short internal title",
+ "top_text": "persistent caption shown at the top of the whole video ('' if not needed)",
+ "characters": [{"id":"latin_id","name":"display name","look":"precise visual description in English: species/age/body/clothes/colors/distinctive details","voice":"voice description in English (age, timbre, manner) or ''"}],
+ "setting": "one location description in English, detailed (lighting, props, time of day)",
+ "scenes": [{
+    "id":"s1",
+    "in_shot":["character ids visible in this shot"],
+    "shot":"what we see, in English, concrete composition",
+    "action":"what moves/happens during the shot, in English",
+    "camera":"camera framing/motion in English",
+    "speaker":"character id who speaks ('' if nobody, 'narrator' for voice-over)",
+    "line":"exact spoken words in the target language ('' if silent)",
+    "emotion":"how the line is delivered, English"
+ }],
+ "caption": "post caption for social networks in the target language, 1–2 lines, may end with an emoji",
+ "hashtags": ["5-8 tags in target language without #"],
+ "audio": "ambient sound / music mood in English"
+}"""
+
+FORMAT_RULES = {
+    "meme": """FORMAT=meme. One funny, instantly readable visual situation, like viral AI meme reels:
+- 1 scene (max 2), each up to 8 seconds; the joke works without sound.
+- Usually NO dialogue (line = ''), the humour is in the situation + top_text.
+- top_text: a short punchy meme caption (max 6 words) that reframes the scene ironically, e.g. 'Тот самый глава семьи'. Can be '' for pure visual vibe (dancing animal etc.).
+- Strong, specific, slightly absurd detail (animal doing a human thing with a straight face).""",
+    "dialog": """FORMAT=dialog. A short animated joke/skit told through dialogue, like viral AI cartoon reels:
+- 4 to 7 scenes. Each scene has exactly ONE speaker and ONE short line (max 12 words, natural colloquial speech).
+- Classic structure: setup -> escalation -> punchline in the last 1–2 scenes. The punchline must be genuinely funny and unexpected.
+- 2–3 characters max, each with a distinct recognisable look and voice.
+- top_text: optional framing like 'Если бы шахматы могли разговаривать:' (max 7 words) or ''.
+- Close-ups / medium shots of the speaker; the speaker's face clearly visible for lip-sync.""",
+    "fact": """FORMAT=fact. A surprising, TRUE historical or scientific fact told by a narrator:
+- 5 to 7 scenes, speaker='narrator' in every scene, line = narration (max 18 words per scene).
+- Hook in the first line (question or shocking statement), payoff at the end. Facts must be accurate — no invented details, dates or numbers you are not sure about.
+- characters: the historical people/objects that recur (or [] if none). No speech from characters.
+- top_text: short hook title (max 6 words).""",
+}
+
+
+def script_messages(fmt, style, lang, idea, extra=""):
+    lang_name = LANGS.get(lang, "Russian")
+    sys = f"""You are a head writer of a viral short-video studio (Reels/TikTok/Shorts, vertical 9:16, 15–40 seconds).
+{FORMAT_RULES[fmt]}
+Visual style of the whole video: {STYLES[style]['label']} — {STYLES[style]['prompt']}.
+Target language for top_text, lines, caption, hashtags: {lang_name}. Everything visual (look, setting, shot, action, camera, audio) must be in English.
+Humour: smart, relatable, observational or absurd; no cringe, no explaining the joke. Avoid real celebrities and copyrighted characters. No hate, no politics.
+{extra}
+{SCRIPT_SCHEMA}"""
+    user = f"Idea: {idea}" if idea.strip() else "Come up with your own fresh, very funny idea that is likely to go viral. Do not reuse common internet jokes verbatim."
+    return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
+
+
+def ideas_messages(fmt, style, lang, topic):
+    lang_name = LANGS.get(lang, "Russian")
+    fmts = fmt or "meme, dialog, fact"
+    sys = f"""IDEAS. You generate ideas for viral vertical AI videos (Reels/TikTok/Shorts).
+Formats: meme = one funny visual situation with a meme caption; dialog = short animated joke with 2–3 talking characters; fact = surprising true historical fact with a narrator.
+Give 8 diverse ideas for format(s): {fmts}. Language of ideas: {lang_name}.
+Rate each 1–10 for viral potential (honestly) and explain in a few words why.
+Return ONLY JSON: {{"ideas":[{{"idea":"1–2 sentences","format":"meme|dialog|fact","style":"photo|pixar|cartoon2d","score":8,"why":"short"}}]}}"""
+    user = f"Topic/direction: {topic}" if topic else "Any topics: animals, everyday life, work, family, history, objects that come alive."
+    return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
+
+
+def character_prompt(style, ch):
+    return (f"{STYLES[style]['prompt']}. Character reference sheet of ONE character: {ch.get('look','')}. "
+            "Full body and clear face, front three-quarter view, neutral expressive pose, plain light grey studio background, "
+            "centered, no text, no letters, no watermark, no frame.")
+
+
+def frame_prompt(style, script, scene, has_env_ref):
+    chars = {c["id"]: c for c in script.get("characters", [])}
+    who = [chars[i] for i in scene.get("in_shot", []) if i in chars]
+    who_txt = "; ".join(f"{c['name']} — {c['look']}" for c in who)
+    p = (f"{STYLES[style]['prompt']}. Vertical 9:16 cinematic frame. Location: {script.get('setting','')}. "
+         f"Shot: {scene.get('shot','')}. Camera: {scene.get('camera','')}. ")
+    if who_txt:
+        p += f"Characters in frame: {who_txt}. Keep every character EXACTLY as in the character reference images (same design, colors, proportions). "
+    if scene.get("speaker") and scene["speaker"] in chars:
+        p += f"{chars[scene['speaker']]['name']} is the focus, face clearly visible, mouth slightly open, {scene.get('emotion','')}. "
+    if has_env_ref:
+        p += "Use the last reference image only as the environment/lighting reference (same place). "
+    p += "Leave the top 15% and the area around 70% height free of important details. No text, no captions, no subtitles, no watermark, no logos."
+    return p
+
+
+def video_prompt(fmt, style, script, scene, lang):
+    chars = {c["id"]: c for c in script.get("characters", [])}
+    lang_name = LANGS.get(lang, "Russian")
+    p = f"{STYLES[style]['label']} style animation. {scene.get('shot','')}. {scene.get('action','')}. Camera: {scene.get('camera','static')}. "
+    sp = scene.get("speaker")
+    line = (scene.get("line") or "").strip()
+    if fmt == "dialog" and sp in chars and line:
+        c = chars[sp]
+        p += (f"The {c['name']} ({c['look']}) speaks in {lang_name}, {c.get('voice') or 'expressive voice'}, "
+              f"{scene.get('emotion','')}, with accurate lip-sync, saying exactly: \"{line}\". "
+              "Only this character speaks, other characters stay silent and react with facial expressions. "
+              "Audio: this single line of dialogue plus subtle ambient room sound. No music. ")
+    elif fmt == "meme" and line and sp in chars:
+        p += f"The {chars[sp]['name']} says in {lang_name}: \"{line}\". Audio: {script.get('audio','natural ambient sound')}. "
+    else:
+        p += f"Nobody speaks. Audio: {script.get('audio') or 'natural ambient sound'}, no voice, no narration. "
+    p += "Keep characters identical to the start frame. Smooth natural motion. No subtitles, no captions, no on-screen text."
+    return p
+
+
+def scene_seconds(fmt, scene, model):
+    """Длительность клипа для модели (Veo: 4/6/8)."""
+    words = len((scene.get("line") or "").split())
+    if fmt == "meme":
+        need = 8
+    elif fmt == "fact":
+        need = words / 2.6 + 0.8 if words else 4
+    else:
+        need = words / 2.7 + 1.4
+    if model == "kling3":
+        return max(3, min(10, int(round(need + 0.4))))
+    for d in (4, 6, 8):
+        if need <= d:
+            return d
+    return 8
