@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Установка Kadro на сервер (Ubuntu 24.04). Запуск: bash install.sh
 set -e
-REPO="${KADRO_REPO:-https://github.com/Masonq/Kadro.git}"
+REPO="${KADRO_REPO:-https://github.com/Masonq/Kront.git}"
 APP=/opt/kadro
 DATA=/opt/kadro-data
 IP=$(curl -s4 https://api.ipify.org || hostname -I | awk '{print $1}')
@@ -13,7 +13,7 @@ apt-get update -qq >/dev/null
 apt-get install -y -qq git ffmpeg python3-venv python3-pip nginx certbot python3-certbot-nginx fontconfig >/dev/null
 step "пакеты"
 
-if [ -d "$APP/.git" ]; then git -C "$APP" fetch -q origin main && git -C "$APP" reset -q --hard origin/main; else git clone -q "$REPO" "$APP"; fi
+if [ -d "$APP/.git" ]; then git -C "$APP" fetch -q origin kadro && git -C "$APP" reset -q --hard origin/kadro; else git clone -q -b kadro "$REPO" "$APP"; fi
 mkdir -p "$DATA/media"
 step "код"
 
