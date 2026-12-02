@@ -29,6 +29,13 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+@app.exception_handler(Exception)
+async def any_error(req: Request, exc: Exception):
+    import traceback
+    traceback.print_exc()
+    return JSONResponse({"detail": str(exc)[:400] or exc.__class__.__name__}, status_code=500)
 COOKIE = "kadro_s"
 
 
@@ -292,6 +299,25 @@ async def put_settings(body: dict):
             continue
         db.set_setting(k, str(v).strip() if isinstance(v, str) else v)
     return {"ok": True}
+
+
+@app.post("/api/check")
+async def check_keys():
+    """Проверка ключей: баланс Kie и короткий ответ сценариста."""
+    out = {}
+    try:
+        b = await kie.balance()
+        out["kie"] = f"ок, баланс ${b * 0.005:.2f}"
+    except Exception as e:
+        out["kie"] = f"ошибка: {e}"
+    try:
+        t0 = time.time()
+        r = await llm.chat([{"role": "system", "content": 'Return ONLY JSON: {"ok": true, "word": "<one funny Russian word>"}'},
+                            {"role": "user", "content": "test"}], None, "check", json_mode=True)
+        out["llm"] = f"ок ({db.get_setting('kie_llm_model') if db.get_setting('llm_provider') != 'openrouter' else db.get_setting('llm_model')}, {time.time() - t0:.0f} с): {r.get('word', r)}"
+    except Exception as e:
+        out["llm"] = f"ошибка: {e}"
+    return out
 
 
 @app.get("/api/stats")

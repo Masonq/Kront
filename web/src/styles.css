@@ -506,3 +506,9 @@ code.copy { cursor: pointer; display: inline-flex; align-items: center; gap: 6px
 .mock-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 16px 0; padding: 10px 14px; border-radius: 14px; background: rgba(255, 181, 71, 0.12); border: 1px solid rgba(255, 181, 71, 0.35); color: var(--amber); font-size: 13.5px; }
 .mock-banner .link-btn { flex: none; }
 @media (min-width: 900px) { .mock-banner { margin: 20px 36px 0; } }
+
+.check { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.check > div { display: flex; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--s2); font-size: 14px; word-break: break-word; }
+.check .hint { flex: none; width: 82px; font-size: 13.5px; }
+.check .ok { color: var(--green); }
+.check .bad { color: #ff8a8a; }

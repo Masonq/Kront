@@ -12,10 +12,22 @@ class LLMError(Exception):
 
 
 async def _kie_chat(messages, pid, what, json_mode, effort="high"):
+    first = db.get_setting("kie_llm_model") or "gemini-3.1-pro"
+    errs = []
+    for model in [first] + [m for m in ("gemini-3.1-pro", "gemini-3-pro", "gpt-5-2") if m != first]:
+        try:
+            return await _kie_chat_one(model, messages, pid, what, json_mode, effort)
+        except LLMError as e:
+            errs.append(str(e))
+            if "ключ" in str(e) or " 401" in str(e) or "credit" in str(e).lower() or "balance" in str(e).lower():
+                break
+    raise LLMError(" | ".join(errs)[:400])
+
+
+async def _kie_chat_one(model, messages, pid, what, json_mode, effort):
     key = db.get_setting("kie_key").strip()
     if not key:
         raise LLMError("Не задан ключ Kie.ai (Настройки → Ключи)")
-    model = db.get_setting("kie_llm_model") or "gemini-3.1-pro"
     msgs = [{"role": m["role"], "content": [{"type": "text", "text": m["content"]}]} for m in messages]
     body = {"messages": msgs, "stream": False, "include_thoughts": False, "reasoning_effort": effort}
     h = {"Authorization": f"Bearer {key}"}

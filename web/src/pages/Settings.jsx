@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { IconDeviceFloppy, IconPlayerPlay, IconLogout } from '@tabler/icons-react'
-import { get, put, usd } from '../api.js'
+import { get, post, put, usd } from '../api.js'
 import { Btn, Card, Field, Seg, Toggle, useToast } from '../ui.jsx'
 
 export default function Settings({ onLogout }) {
@@ -9,6 +9,7 @@ export default function Settings({ onLogout }) {
   const [meta, setMeta] = useState(null)
   const [stats, setStats] = useState(null)
   const [dirty, setDirty] = useState({})
+  const [check, setCheck] = useState(null)
   useEffect(() => {
     get('/settings').then(setS)
     get('/meta').then(setMeta)
@@ -53,6 +54,16 @@ export default function Settings({ onLogout }) {
           <Field label="OpenRouter" hint="openrouter.ai → Keys">
             <input className="input mono" value={s.openrouter_key} onChange={(e) => set('openrouter_key')(e.target.value)} placeholder="sk-or-…" autoComplete="off" />
           </Field>
+        )}
+      </Card>
+
+      <Card title="Проверка" sub="Проверит ключ Kie и ответ сценариста (≈ 1 цент)">
+        <Btn icon={IconPlayerPlay} onClick={async () => { try { const r = await post('/check'); setCheck(r) } catch (e) { toast(e.message, 'err') } }}>Проверить ключи</Btn>
+        {check && (
+          <div className="check">
+            <div><span className="hint">Kie</span><span className={check.kie.startsWith('ок') ? 'ok' : 'bad'}>{check.kie}</span></div>
+            <div><span className="hint">Сценарист</span><span className={check.llm.startsWith('ок') ? 'ok' : 'bad'}>{check.llm}</span></div>
+          </div>
         )}
       </Card>
 

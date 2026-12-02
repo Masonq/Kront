@@ -10,9 +10,9 @@ const FORMATS = [
   ['fact', 'Исторический факт', 'Рассказчик и сцены, только правдивые факты', IconBuildingBank, 'f-fact'],
 ]
 const STYLES = [
-  ['photo', 'Фотореализм', 'Как настоящее видео', IconCamera, 's-photo'],
-  ['pixar', '3D-мультфильм', 'В духе Pixar', IconCube, 's-pixar'],
-  ['cartoon2d', '2D-мультик', 'Рисованный, с контуром', IconBrush, 's-2d'],
+  ['photo', 'Фотореализм', 'Как в жизни', IconCamera, 's-photo'],
+  ['pixar', '3D-мульт', 'В духе Pixar', IconCube, 's-pixar'],
+  ['cartoon2d', '2D-мульт', 'Рисованный', IconBrush, 's-2d'],
 ]
 const SCENES = { meme: [1, 1], dialog: [5, 2], fact: [6, 1] }
 
