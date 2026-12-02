@@ -1,4 +1,4 @@
-import{c,u as O,a as R,r as i,g as _,j as e,C as x,F as M,S as A,b,T as p,B as C,M as D,p as w}from"./index-BfQPyZMe.js";import{I as $}from"./IconSparkles-BAzpk2M7.js";/**
+import{c,u as O,a as R,r as i,g as _,j as e,C as x,F as M,S as A,b,T as p,B as C,M as D,p as w}from"./index-C0wa6S7B.js";import{I as $}from"./IconSparkles-uLX8wFQy.js";/**
  * @license @tabler/icons-react v3.55.0 - MIT
  *
  * This source code is licensed under the MIT license.

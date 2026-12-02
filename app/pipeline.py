@@ -1,6 +1,7 @@
 """Конвейер: сценарий -> персонажи -> кадры -> (озвучка) -> оживление -> склейка -> публикация.
 Каждый шаг идемпотентен: готовое не заказывается повторно, начатые задачи Kie дожидаются после перезапуска."""
 import asyncio
+import json
 import os
 import secrets
 import shutil
@@ -108,7 +109,11 @@ def stopped(pid):
 async def _kie_asset(p, kind, key, model, inp, ext, prompt_sig):
     pid = p["id"]
     a = db.ensure_asset(pid, kind, key, prompt_sig)
-    # промпт поменялся (правка сценария) — переделываем только этот элемент
+    # старые записи (до v2) просто переподписываем — без новой генерации
+    if a["status"] == "done" and not a["prompt"].startswith("v2:") and a["prompt"] != "":
+        db.update_asset(a["id"], prompt=prompt_sig)
+        a = db.asset(pid, kind, key)
+    # сцена изменилась (правка сценария) — переделываем только этот элемент
     if a["status"] == "done" and a["prompt"] != prompt_sig and not a["meta"].get("locked"):
         db.update_asset(a["id"], status="pending", task_id="", path="", prompt=prompt_sig, attempts=0, error="")
         a = db.asset(pid, kind, key)
@@ -148,6 +153,13 @@ async def _kie_asset(p, kind, key, model, inp, ext, prompt_sig):
                     break
                 await asyncio.sleep(3)
     raise RuntimeError(f"{_kind_ru(kind)} {key}: {last_err}")
+
+
+def _sig(*parts):
+    """Подпись элемента по содержанию сцены (не по тексту промпта), чтобы улучшения промптов не вызывали перегенерацию."""
+    import hashlib
+    raw = json.dumps(parts, ensure_ascii=False, default=str)
+    return "v2:" + hashlib.sha1(raw.encode()).hexdigest()
 
 
 def _kind_ru(kind):
@@ -210,7 +222,7 @@ async def _pipeline(pid):
     if need_chars:
         async def one_char(c):
             path = await _kie_asset(p, "char", c["id"], *_image_input(p, prompts.character_prompt(style, c), [], "1:1"),
-                                    ".png", prompts.character_prompt(style, c))
+                                    ".png", _sig(style, c.get("look")))
             char_refs[c["id"]] = public_url(p, path)
         await asyncio.gather(*[one_char(c) for c in need_chars])
     _set_progress(pid, "characters", 1)
@@ -224,7 +236,7 @@ async def _pipeline(pid):
         if env:
             refs.append(env)
         pr = prompts.frame_prompt(style, sc, s, bool(env))
-        sig = pr + "|" + sig_refs
+        sig = _sig(style, sc.get("setting"), s.get("shot"), s.get("camera"), s.get("in_shot"), s.get("speaker"), s.get("emotion"), sig_refs)
         path = await _kie_asset(p, "frame", s["id"], *_image_input(p, pr, refs, "9:16"), ".png", sig)
         frames[s["id"]] = path
         _set_progress(pid, "frames", len(frames) / max(1, len(scenes)))
@@ -251,7 +263,7 @@ async def _pipeline(pid):
             if not txt:
                 return
             inp = {"text": txt, "voice": voice, "stability": 0.45, "similarity_boost": 0.8, "style": 0.25, "speed": 1.03}
-            voices[s["id"]] = await _kie_asset(p, "voice", s["id"], "elevenlabs/text-to-speech-multilingual-v2", inp, ".mp3", f"{voice}|{txt}")
+            voices[s["id"]] = await _kie_asset(p, "voice", s["id"], "elevenlabs/text-to-speech-multilingual-v2", inp, ".mp3", _sig(voice, txt))
         await asyncio.gather(*[one_voice(s) for s in scenes])
 
     # 5. Оживление
@@ -263,8 +275,10 @@ async def _pipeline(pid):
         pr = prompts.video_prompt(p["format"], style, sc, s, p["lang"])
         url = public_url(p, frames[s["id"]])
         frame_sig = Path(frames[s["id"]]).name
+        spk = next((c for c in sc.get("characters", []) if c["id"] == s.get("speaker")), {})
         clips[s["id"]] = await _kie_asset(p, "clip", s["id"], *_video_input(p, pr, url, secs), ".mp4",
-                                          f"{p['video_model']}|{secs}|{frame_sig}|{pr}")
+                                          _sig(p["video_model"], secs, frame_sig, s.get("line"), s.get("shot"), s.get("action"),
+                                               s.get("camera"), s.get("speaker"), s.get("emotion"), spk.get("voice"), spk.get("look")))
         _set_progress(pid, "animate", len(clips) / max(1, len(scenes)))
 
     await asyncio.gather(*[one_clip(s) for s in scenes])
@@ -296,6 +310,13 @@ def _brand_sig():
     return f"{s['brand_handle']}|{s['brand_logo']}|{s['watermark_pos']}|{s['watermark_opacity']}|{s['sub_mode']}"
 
 
+_EMOJI = __import__("re").compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\uFE0F\u200D]+")
+
+
+def _no_emoji(t):
+    return _EMOJI.sub("", t or "").strip()
+
+
 def _clean_script(sc, fmt):
     sc = sc if isinstance(sc, dict) else {}
     chars = []
@@ -318,7 +339,7 @@ def _clean_script(sc, fmt):
         for s in scenes:
             s["speaker"] = "narrator" if s["line"] else ""
     return {
-        "title": str(sc.get("title") or ""), "top_text": str(sc.get("top_text") or ""), "characters": chars,
+        "title": str(sc.get("title") or ""), "top_text": _no_emoji(str(sc.get("top_text") or "")), "characters": chars,
         "setting": str(sc.get("setting") or ""), "scenes": scenes[:8], "caption": str(sc.get("caption") or ""),
         "hashtags": [str(h).lstrip("#") for h in (sc.get("hashtags") or [])][:10], "audio": str(sc.get("audio") or ""),
     }

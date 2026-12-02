@@ -199,6 +199,7 @@ Style: Mark,KadroSub,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     ev = []
+    top_text = __import__("re").sub("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\uFE0F\u200D]+", "", top_text or "").strip()
     if top_text:
         wrapped = _wrap(_esc(top_text), 22)
         longest = max(len(x) for x in wrapped.split("\\N"))

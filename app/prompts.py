@@ -4,7 +4,7 @@ from .config import LANGS, STYLES
 SCRIPT_SCHEMA = """Return ONLY JSON:
 {
  "title": "short internal title",
- "top_text": "persistent caption shown at the top of the whole video ('' if not needed)",
+ "top_text": "persistent caption shown at the top of the whole video, plain text without emoji ('' if not needed)",
  "characters": [{"id":"latin_id","name":"display name","look":"precise visual description in English: species/age/body/clothes/colors/distinctive details","voice":"voice description in English (age, timbre, manner) or ''"}],
  "setting": "one location description in English, detailed (lighting, props, time of day)",
  "scenes": [{
@@ -92,20 +92,23 @@ def frame_prompt(style, script, scene, has_env_ref):
 def video_prompt(fmt, style, script, scene, lang):
     chars = {c["id"]: c for c in script.get("characters", [])}
     lang_name = LANGS.get(lang, "Russian")
-    p = f"{STYLES[style]['label']} style animation. {scene.get('shot','')}. {scene.get('action','')}. Camera: {scene.get('camera','static')}. "
+    # Veo любит сам впечатывать субтитры к репликам — запрещаем в начале, после реплики и в конце
+    p = (f"Clean video frame with absolutely no text overlay, no captions, no subtitles. "
+         f"{STYLES[style]['label']} style animation. {scene.get('shot','')}. {scene.get('action','')}. Camera: {scene.get('camera','static')}. ")
     sp = scene.get("speaker")
     line = (scene.get("line") or "").strip()
     if fmt == "dialog" and sp in chars and line:
         c = chars[sp]
         p += (f"The {c['name']} ({c['look']}) speaks in {lang_name}, {c.get('voice') or 'expressive voice'}, "
-              f"{scene.get('emotion','')}, with accurate lip-sync, saying exactly: \"{line}\". "
+              f"{scene.get('emotion','')}, with accurate lip-sync, says \"{line}\" (no subtitles). "
               "Only this character speaks, other characters stay silent and react with facial expressions. "
               "Audio: this single line of dialogue plus subtle ambient room sound. No music. ")
     elif fmt == "meme" and line and sp in chars:
-        p += f"The {chars[sp]['name']} says in {lang_name}: \"{line}\". Audio: {script.get('audio','natural ambient sound')}. "
+        p += f"The {chars[sp]['name']} says in {lang_name} \"{line}\" (no subtitles). Audio: {script.get('audio','natural ambient sound')}. "
     else:
         p += f"Nobody speaks. Audio: {script.get('audio') or 'natural ambient sound'}, no voice, no narration. "
-    p += "Keep characters identical to the start frame. Smooth natural motion. No subtitles, no captions, no on-screen text."
+    p += ("Keep characters identical to the start frame. Smooth natural motion. "
+          "IMPORTANT: do not render any subtitles, captions, letters or words on screen — the image must contain no text at all.")
     return p
 
 

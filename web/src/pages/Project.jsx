@@ -149,6 +149,14 @@ export default function Project() {
             )}
           </div>
 
+          {p.final && (
+            <div className="subs-bar">
+              <div className="subs-head"><span>Субтитры</span><span className="hint">{busy ? 'Пересобираю…' : 'бесплатно, без генерации'}</span></div>
+              <Seg value={p.opts?.sub_mode || 'auto'} onChange={(v) => post(`/projects/${id}/options`, { sub_mode: v }).then(() => { toast(v === 'none' ? 'Убираю субтитры' : 'Меняю субтитры'); load() })}
+                options={[['auto', 'Авто'], ['word', 'По слову'], ['phrase', 'Фразами'], ['none', 'Выкл']]} />
+            </div>
+          )}
+
           <Card title="Публикация" sub={p.final ? 'Подпись и теги ниже' : 'Станет доступна, когда ролик будет готов'}>
             <div className="pub-list">
               {PLAT.map(([k, l, I]) => {
@@ -306,9 +314,8 @@ function PostCard({ p, reload }) {
     toast('Подпись сохранена')
     reload()
   }
-  const sub = p.opts?.sub_mode || 'auto'
   return (
-    <Card title="Пост и субтитры">
+    <Card title="Пост">
       <Field label="Текст поста">
         <textarea className="input" rows={3} value={cap} onChange={(e) => { setCap(e.target.value); setDirty(true) }} />
       </Field>
@@ -316,10 +323,7 @@ function PostCard({ p, reload }) {
         <input className="input" value={tags} onChange={(e) => { setTags(e.target.value); setDirty(true) }} />
       </Field>
       {dirty && <Btn small kind="primary" icon={IconDeviceFloppy} onClick={save}>Сохранить</Btn>}
-      <Field label="Субтитры" hint="Смена стиля пересоберёт ролик бесплатно — без новой генерации">
-        <Seg value={sub} onChange={(v) => post(`/projects/${p.id}/options`, { sub_mode: v }).then(() => { toast('Пересобираю ролик'); reload() })}
-          options={[['auto', 'Авто'], ['word', 'По слову'], ['phrase', 'Фразами'], ['none', 'Без']]} />
-      </Field>
+
     </Card>
   )
 }
