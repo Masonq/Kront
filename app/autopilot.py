@@ -6,7 +6,7 @@ import traceback
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from . import db, llm, pipeline, prompts, publish
+from . import db, extras, llm, pipeline, prompts, publish
 from .config import RUBRICS
 
 TZ = ZoneInfo("Europe/Belgrade")
@@ -18,9 +18,9 @@ def spent_today():
     return r["c"], r["u"]
 
 
-async def pick_idea(fmt, style, lang, topic, pid=None):
+async def pick_idea(fmt, style, lang, topic, pid=None, trends=None):
     recent = [r["title"] for r in db.q("SELECT title FROM projects WHERE title!='' ORDER BY id DESC LIMIT 30")]
-    msgs = prompts.ideas_messages(fmt, style, lang, topic)
+    msgs = prompts.ideas_messages(fmt, style, lang, topic, trends)
     if recent:
         msgs[1]["content"] += "\nDo NOT repeat these recent videos: " + "; ".join(recent)
     d = await llm.chat(msgs, pid, "ideas", temperature=1.0)
@@ -48,11 +48,15 @@ async def tick():
     fmts = [f for f in s["autopilot_formats"].split(",") if f] or ["meme"]
     styles = [x for x in s["autopilot_styles"].split(",") if x] or ["pixar"]
     langs = [x for x in s["autopilot_langs"].split(",") if x] or ["ru"]
-    fmt, style, lang = random.choice(fmts), random.choice(styles), random.choice(langs)
+    w = extras.learned_weights() if s.get("autopilot_learn", "1") == "1" else {}
+
+    def wpick(group, items):
+        return random.choices(items, weights=[w.get(f"{group}:{x}", 1.0) for x in items])[0]
+    fmt, style, lang = wpick("format", fmts), wpick("style", styles), random.choice(langs)
     rubrics = [r for r in s.get("autopilot_rubrics", "").split(",") if r in RUBRICS and RUBRICS[r]["format"] in fmts]
     rubric = None
     if rubrics and random.random() < 0.75:
-        rubric = random.choice(rubrics)
+        rubric = wpick("rubric", rubrics)
         fmt = RUBRICS[rubric]["format"]
         if RUBRICS[rubric]["style"] in styles:
             style = RUBRICS[rubric]["style"]
@@ -67,7 +71,8 @@ async def tick():
     topic = random.choice(topics) if topics else ""
     if rubric:
         topic = (topic + "; " if topic else "") + RUBRICS[rubric]["rule"]
-    idea = await pick_idea(fmt, style, lang, topic)
+    tr = extras.trends_text() if s.get("autopilot_trends", "1") == "1" and random.random() < 0.5 else None
+    idea = await pick_idea(fmt, style, lang, topic, trends=tr)
     opts = {"rubric": rubric, "cast": cast, "quality": "final"}
     pipeline.create_project(fmt, style, lang, idea, review_script=False, review_frames=False,
                             publish_auto=s["autopilot_publish"] == "1", autopilot=True,

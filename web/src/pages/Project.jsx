@@ -7,7 +7,7 @@ import {
   IconLanguage, IconUserPlus, IconSparkles, IconCalendarPlus, IconPlus, IconScissors, IconX,
 } from '@tabler/icons-react'
 import { get, post, put, del, usd, STAGES, FORMAT_LABEL, STYLE_LABEL } from '../api.js'
-import { AutoText, Badge, Bar, Btn, Card, Chips, Field, Modal, Seg, Toggle, VoicePick, fmtDate, fmtTime, fromLocalInput, toLocalInput, usePoll, useToast } from '../ui.jsx'
+import { fmtNum, AutoText, Badge, Bar, Btn, Card, Chips, Field, Modal, Seg, Toggle, VoicePick, fmtDate, fmtTime, fromLocalInput, toLocalInput, usePoll, useToast } from '../ui.jsx'
 import { stageLabel } from './Home.jsx'
 
 const PLAT = [
@@ -175,7 +175,7 @@ export default function Project() {
         <div className="proj-actions">
           {busy && <Btn small icon={IconPlayerStop} onClick={act('stop', {}, 'Остановлено')}>Стоп</Btn>}
           {['failed', 'stopped'].includes(p.status) && <Btn small kind="primary" icon={IconRefresh} onClick={act('retry', {}, 'Продолжаю с места остановки')}>Продолжить</Btn>}
-          {p.final && <a className="btn ghost sm" href={p.final} download={`kadro_${p.id}.mp4`}><IconDownload size={16} /><span>Скачать</span></a>}
+          {p.final && <Btn small icon={IconDownload} onClick={() => saveVideo(p.final, `kadro_${p.id}.mp4`, toast)}>{canShareFiles() ? 'Сохранить в Фото' : 'Скачать'}</Btn>}
           {p.status === 'done' && <Btn small icon={IconLanguage} onClick={translate}>{p.lang === 'ru' ? 'Версия на English' : 'Версия на русском'}</Btn>}
           <Btn small kind="ghost danger" icon={IconTrash} onClick={() => setConfirmDel(true)}>Удалить</Btn>
         </div>
@@ -184,11 +184,27 @@ export default function Project() {
 
       {p.status === 'review' && p.review === 'script' && (
         <div className="review">
-          <div><b>Проверь сценарий</b><div className="hint">Поправь реплики, голоса и сцены ниже. Картинки и видео ещё не заказаны — денег не потрачено.</div></div>
+          <div><b>Проверь сценарий</b><div className="hint">{p.variants?.length > 1 ? 'Сценаристы написали несколько вариантов, редактор оценил. Выбери вариант и поправь реплики ниже.' : 'Поправь реплики, голоса и сцены ниже.'} Картинки и видео ещё не заказаны — денег не потрачено.</div></div>
           <div className="review-actions">
-            <Btn icon={IconWand} onClick={act('rescript', {}, 'Пишу новый сценарий')}>Переписать</Btn>
+            <Btn icon={IconWand} onClick={act('rescript', {}, 'Пишу новые варианты')}>Переписать</Btn>
             <Btn kind="primary" icon={IconCheck} onClick={approveScript}>Генерировать</Btn>
           </div>
+        </div>
+      )}
+      {p.variants?.length > 1 && (p.status === 'review' && p.review === 'script') && (
+        <div className="variants">
+          {p.variants.map((v, n) => (
+            <button key={n} className={`variant ${p.variant === n ? 'on' : ''}`} onClick={async () => {
+              if (p.variant === n) return
+              if (dirty && !window.confirm('Несохранённые правки пропадут. Выбрать вариант?')) return
+              try { await post(`/projects/${id}/variant`, { n }); setDirty(false); dirtyRef.current = false; toast(`Вариант ${n + 1}`); await load() } catch (e) { toast(e.message, 'err') }
+            }}>
+              <span className="variant-top"><b>Вариант {n + 1}</b>{v.score > 0 && <span className={`score ${v.score >= 8 ? 'hot' : ''}`}>{v.score}</span>}{p.variant === n && <span className="variant-on"><IconCheck size={14} stroke={3} /></span>}</span>
+              {v.top_text && <span className="variant-tt">{v.top_text}</span>}
+              <span className="variant-lines">{v.lines.slice(0, 2).map((l, i) => <span key={i}>— {l}</span>)}{v.lines.length > 3 && <span className="dim">…</span>}{v.lines.length > 2 && <span className="punch">— {v.lines[v.lines.length - 1]}</span>}</span>
+              {v.why && <span className="hint">{v.why}</span>}
+            </button>
+          ))}
         </div>
       )}
       {p.status === 'review' && p.review === 'frames' && (
@@ -235,6 +251,9 @@ export default function Project() {
                     onMouseUp={() => vol != null && opt({ music_volume: vol }, 'Меняю громкость')} onTouchEnd={() => vol != null && opt({ music_volume: vol }, 'Меняю громкость')} />
                 </label>
               )}
+              <div className="fx-row">
+                <Toggle value={p.fx} onChange={(v) => opt({ fx: v ? 'on' : 'off' }, v ? 'Включаю эффекты' : 'Убираю эффекты')} label="Эффекты" hint="Наезд камеры на панчлайне, смена планов, звуки «бум» и смех" />
+              </div>
             </div>
           )}
 
@@ -257,6 +276,13 @@ export default function Project() {
                 )
               })}
             </div>
+            {p.stats?.length > 0 && (
+              <div className="pstats">
+                {p.stats.map((s) => (
+                  <div key={s.platform}><span className="hint">{({ youtube: 'YouTube', instagram: 'Instagram' })[s.platform] || s.platform}</span><b>{fmtNum(s.views)}</b><span className="hint">{fmtNum(s.likes)} ♥</span></div>
+                ))}
+              </div>
+            )}
             {(p.schedule || []).map((s) => (
               <div key={s.id} className="sched-row">
                 <IconCalendarPlus size={16} />
@@ -426,6 +452,30 @@ export default function Project() {
       </Modal>
     </div>
   )
+}
+
+function canShareFiles() {
+  try { return !!(navigator.canShare && navigator.canShare({ files: [new File([''], 'a.mp4', { type: 'video/mp4' })] })) } catch { return false }
+}
+
+async function saveVideo(url, name, toast) {
+  if (canShareFiles()) {
+    try {
+      toast('Готовлю видео…')
+      const blob = await (await fetch(url)).blob()
+      const file = new File([blob], name, { type: 'video/mp4' })
+      await navigator.share({ files: [file] })
+      return
+    } catch (e) {
+      if (e && e.name === 'AbortError') return
+    }
+  }
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
 }
 
 function PostCard({ p, reload }) {

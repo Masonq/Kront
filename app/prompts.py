@@ -17,13 +17,29 @@ SCRIPT_SCHEMA = """Return ONLY JSON:
     "camera":"camera framing/motion in English",
     "speaker":"character id who speaks ('' if nobody, 'narrator' for voice-over)",
     "line":"exact spoken words in the target language ('' if silent)",
-    "emotion":"how the line is delivered, English"
+    "emotion":"how the line is delivered, English",
+    "punch": true|false (true only for the scene with the punchline / climax),
+    "sfx":"one comedic sound effect for this scene from SFX list or ''"
  }],
  "caption": "post caption for social networks in the target language, 1–2 lines, may end with an emoji",
  "hashtags": ["5-8 tags in target language without #"],
  "audio": "ambient sound in English",
  "music": "background music description for an instrumental track in English: genre, mood, tempo, instruments (e.g. 'playful pizzicato comedy, light, 100 bpm')"
 }"""
+
+SFX = {
+    "boom": "deep cinematic vine boom impact, short",
+    "record_scratch": "vinyl record scratch stop, comedic",
+    "laugh": "short sitcom audience laughter",
+    "whoosh": "fast swoosh transition whoosh",
+    "ding": "bright cartoon ding bell, idea moment",
+    "crickets": "awkward silence crickets chirping",
+    "dramatic": "dramatic suspense sting, dun dun dun",
+    "bonk": "cartoon bonk hit sound",
+    "fail": "sad trombone wah wah fail",
+    "pop": "cartoon pop bubble",
+}
+SFX_TXT = "SFX (use sparingly, 0-3 per video, mostly on the punchline): " + ", ".join(SFX)
 
 VOICES_TXT = "VOICES (id: description): " + "; ".join(f"{k}: {v[2]} ({'male' if v[1]=='m' else 'female' if v[1]=='f' else 'neutral'})" for k, v in VOICE_INFO.items())
 
@@ -61,12 +77,13 @@ Target language for top_text, lines, caption, hashtags: {lang_name}. Everything 
 Humour: smart, relatable, observational or absurd; no cringe, no explaining the joke. Avoid real celebrities and copyrighted characters. No hate, no politics.
 {extra}
 {VOICES_TXT}
+{SFX_TXT}
 {SCRIPT_SCHEMA}"""
     user = f"Idea: {idea}" if idea.strip() else "Come up with your own fresh, very funny idea that is likely to go viral. Do not reuse common internet jokes verbatim."
     return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
 
 
-def ideas_messages(fmt, style, lang, topic):
+def ideas_messages(fmt, style, lang, topic, trends=None):
     lang_name = LANGS.get(lang, "Russian")
     fmts = fmt or "meme, dialog, fact"
     sys = f"""IDEAS. You generate ideas for viral vertical AI videos (Reels/TikTok/Shorts).
@@ -75,6 +92,9 @@ Give 8 diverse ideas for format(s): {fmts}. Language of ideas: {lang_name}.
 Rate each 1–10 for viral potential (honestly) and explain in a few words why.
 Return ONLY JSON: {{"ideas":[{{"idea":"1–2 sentences","format":"meme|dialog|fact","style":"photo|pixar|cartoon2d","score":8,"why":"short"}}]}}"""
     user = f"Topic/direction: {topic}" if topic else "Any topics: animals, everyday life, work, family, history, objects that come alive."
+    if trends:
+        user += ("\nFresh trends and dates (use for at least half of the ideas, timely jokes get more views; "
+                 "avoid tragedies, politics and real people): " + "; ".join(trends[:25]))
     return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
 
 
@@ -172,3 +192,34 @@ def talk_prompt(style, scene, chars):
     sp = next((c for c in chars if c["id"] == scene.get("speaker")), {})
     return (f"{STYLES[style]['label']} style. {sp.get('name','The character')} talks expressively, {scene.get('emotion','')}, "
             f"natural head and body motion, blinking, {scene.get('action','')}. Keep the exact look of the image. No text on screen.")
+
+
+ANGLES = [
+    "Angle: absurd escalation — each line escalates the situation, the last one is the most absurd.",
+    "Angle: relatable everyday observation — the audience must think 'that's so me', punchline is a painful truth.",
+    "Angle: unexpected twist / wordplay — set up one expectation and flip it in the last line.",
+]
+
+
+def critic_messages(variants, lang):
+    lang_name = LANGS.get(lang, "Russian")
+    brief = []
+    for i, v in enumerate(variants):
+        brief.append({"n": i, "top_text": v.get("top_text"), "lines": [s.get("line") for s in v.get("scenes", []) if s.get("line")],
+                      "shots": [s.get("shot") for s in v.get("scenes", [])][:3]})
+    sys = (f"You are a tough comedy editor of a viral short-video channel ({lang_name} audience). Rate each script 1-10 for: "
+           "how funny the punchline is, surprise, relatability, clarity in 3 seconds, rewatch/share potential. Be harsh, most scripts are 5-7. "
+           'Return ONLY JSON: {"scores":[n,...], "why":["one short sentence in Russian per script"], "best": index}')
+    return [{"role": "system", "content": sys}, {"role": "user", "content": json.dumps(brief, ensure_ascii=False)}]
+
+
+def reference_messages(sheet_url, transcript):
+    sys = ("You analyze a viral short video to reproduce its FORMAT (not copy its content). You see 6 frames in a grid and a transcript. "
+           "Return ONLY JSON: {\"format\":\"meme|dialog|fact\",\"style\":\"photo|pixar|cartoon2d\","
+           "\"summary\":\"what happens, 1-2 sentences in Russian\",\"why_works\":\"why it is funny/engaging, in Russian\","
+           "\"top_text_pattern\":\"pattern of the top caption or ''\",\"subtitles\":\"word|phrase|none\","
+           "\"rule\":\"precise English instruction for a writer to make a NEW video in exactly this format and humor mechanics, "
+           "with a different joke and different characters\",\"idea\":\"one fresh idea in Russian in this format\"}")
+    user = [{"type": "text", "text": "Transcript: " + (transcript or "(no speech)")},
+            {"type": "image_url", "image_url": {"url": sheet_url}}]
+    return [{"role": "system", "content": sys}, {"role": "user", "content": user}]

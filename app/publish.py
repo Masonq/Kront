@@ -35,10 +35,11 @@ def configured(platform, s=None):
     return False
 
 
-def _mark(pid, platform, status, url="", error=""):
-    db.ex("""INSERT INTO publications(project_id,platform,status,url,error,ts) VALUES(?,?,?,?,?,?)
-             ON CONFLICT(project_id,platform) DO UPDATE SET status=excluded.status,url=excluded.url,error=excluded.error,ts=excluded.ts""",
-          (pid, platform, status, url, error[:400], time.time()))
+def _mark(pid, platform, status, url="", error="", ext_id=""):
+    db.ex("""INSERT INTO publications(project_id,platform,status,url,error,ts,ext_id) VALUES(?,?,?,?,?,?,?)
+             ON CONFLICT(project_id,platform) DO UPDATE SET status=excluded.status,url=excluded.url,error=excluded.error,
+             ts=excluded.ts,ext_id=CASE WHEN excluded.ext_id!='' THEN excluded.ext_id ELSE publications.ext_id END""",
+          (pid, platform, status, url, error[:400], time.time(), ext_id))
 
 
 async def publish_all(pid, only=None):
@@ -63,8 +64,9 @@ async def publish_one(pid, platform):
     _mark(pid, platform, "working")
     try:
         fn = {"telegram": _telegram, "youtube": _youtube, "instagram": _instagram, "tiktok": _tiktok}[platform]
-        url = await fn(p)
-        _mark(pid, platform, "done", url or "")
+        res = await fn(p)
+        url, ext = (res if isinstance(res, tuple) else (res, ""))
+        _mark(pid, platform, "done", url or "", ext_id=str(ext or ""))
         db.log(pid, f"Опубликовано: {NAMES[platform]}")
     except Exception as e:
         _mark(pid, platform, "failed", error=str(e))
@@ -168,7 +170,7 @@ async def _youtube(p):
         if r.status_code not in (200, 201):
             raise RuntimeError(f"YouTube {r.status_code}: {r.text[:300]}")
         vid = r.json().get("id")
-    return f"https://youtube.com/shorts/{vid}"
+    return f"https://youtube.com/shorts/{vid}", vid
 
 
 # ---------- Instagram (Instagram API с входом через Instagram) ----------
@@ -230,7 +232,7 @@ async def _instagram(p):
         if "id" not in d:
             raise RuntimeError("Instagram: " + str(d.get("error", {}).get("message", d))[:300])
         pr = (await c.get(f"{IG}/{d['id']}", params={"fields": "permalink", "access_token": tok})).json()
-    return pr.get("permalink", "")
+    return pr.get("permalink", ""), d["id"]
 
 
 # ---------- TikTok ----------

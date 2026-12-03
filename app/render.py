@@ -57,14 +57,21 @@ def speech_span(path, noise="-30dB", min_sil=0.25):
     return (a, b)
 
 
-def normalize(src, dst, start=0.0, end=None, target=None, mute=False):
+def normalize(src, dst, start=0.0, end=None, target=None, mute=False, zoom=None):
     """Клип -> 1080x1920@30, стерео 48к. target: точная длина (обрезка или стоп-кадр)."""
     end = end if end is not None else duration(src)
     seg = max(0.3, end - start)
     out_len = target or seg
     pad = max(0.0, out_len - seg)
-    vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1"
-          + (f",tpad=stop_mode=clone:stop_duration={pad:.3f}" if pad > 0.01 else ""))
+    vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1"
+    if zoom == "tight":
+        vf += f",scale={int(W * 1.08)}:{int(H * 1.08)},crop={W}:{H}"
+    elif zoom == "push":
+        n = max(1, int(seg * FPS))
+        vf += (f",zoompan=z='min(1+0.16*on/{n}\\,1.16)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+               f":s={W}x{H}:fps={FPS},setsar=1")
+    if pad > 0.01:
+        vf += f",tpad=stop_mode=clone:stop_duration={pad:.3f}"
     cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{seg:.3f}", "-i", str(src)]
     if mute or not has_audio(src):
         cmd += ["-f", "lavfi", "-t", f"{out_len:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
@@ -254,7 +261,7 @@ def is_silent(path):
 
 
 def finalize(video, ass_path, dst, logo=None, wm_pos="bottom", wm_opacity=0.55, narration=None, bed_volume=1.0,
-             music=None, music_volume=0.14):
+             music=None, music_volume=0.14, sfx=None):
     inputs = ["-i", str(video)]
     fc = []
     vlast = "0:v"
@@ -288,6 +295,18 @@ def finalize(video, ass_path, dst, logo=None, wm_pos="bottom", wm_opacity=0.55, 
             fc.append(f"[{a_in}]asplit=2[sp1][sp2];[mus][sp1]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=350[duck];"
                       f"[sp2][duck]amix=inputs=2:duration=first:normalize=0[mix2]")
         a_in = "mix2"
+        silent = False
+        idx += 1
+    sfx = [(pth, at) for pth, at in (sfx or []) if pth and Path(pth).exists()]
+    if sfx:
+        labels = []
+        for k, (pth, at) in enumerate(sfx):
+            inputs += ["-i", str(pth)]
+            fc.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.75,adelay={int(max(0, at) * 1000)}:all=1[fx{k}]")
+            labels.append(f"[fx{k}]")
+            idx += 1
+        fc.append(f"[{a_in}]{''.join(labels)}amix=inputs={len(labels) + 1}:duration=first:normalize=0[mix3]")
+        a_in = "mix3"
         silent = False
     if not silent:
         fc.append(f"[{a_in}]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]")

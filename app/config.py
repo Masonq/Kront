@@ -132,6 +132,9 @@ DEFAULT_SETTINGS = {
     "queue_paused": "0",
     "autopilot_rubrics": "",
     "autopilot_cast": "1",
+    "autopilot_learn": "1",
+    "autopilot_trends": "1",
+    "fx_default": "on",
     "mock": "0",
     # бренд
     "brand_name": "",

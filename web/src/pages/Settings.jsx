@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import { IconDeviceFloppy, IconPlayerPlay, IconLogout, IconBroadcast, IconPalette, IconChevronRight } from '@tabler/icons-react'
+import { IconDeviceFloppy, IconPlayerPlay, IconLogout, IconBroadcast, IconPalette, IconChevronRight, IconStethoscope, IconCheck, IconX, IconLoader2, IconChartBar } from '@tabler/icons-react'
 import { Link } from 'react-router-dom'
 import { get, post, put, usd } from '../api.js'
-import { Btn, Card, Field, Seg, Toggle, useToast } from '../ui.jsx'
+import { Btn, Card, Field, Seg, Toggle, usePoll, useToast } from '../ui.jsx'
 
 export default function Settings({ onLogout }) {
   const toast = useToast()
@@ -11,6 +11,8 @@ export default function Settings({ onLogout }) {
   const [stats, setStats] = useState(null)
   const [dirty, setDirty] = useState({})
   const [check, setCheck] = useState(null)
+  const [diag, setDiag] = useState(null)
+  usePoll(async () => setDiag(await get('/diag')), () => (diag?.running ? 2500 : 30000), [])
   useEffect(() => {
     get('/settings').then(setS)
     get('/meta').then(setMeta)
@@ -31,8 +33,31 @@ export default function Settings({ onLogout }) {
 
       <div className="links">
         <Link to="/channels" className="link-tile"><span className="lt-ico tg"><IconBroadcast size={20} /></span><span><b>Каналы</b><span className="hint">Telegram, YouTube, Instagram, TikTok</span></span><IconChevronRight size={18} /></Link>
+        <Link to="/stats" className="link-tile"><span className="lt-ico st"><IconChartBar size={20} /></span><span><b>Статистика</b><span className="hint">Просмотры, лучшие ролики и рубрики</span></span><IconChevronRight size={18} /></Link>
         <Link to="/brand" className="link-tile"><span className="lt-ico br"><IconPalette size={20} /></span><span><b>Бренд и музыка</b><span className="hint">Логотип, водяной знак, треки</span></span><IconChevronRight size={18} /></Link>
       </div>
+
+      <Card title="Диагностика" sub="Каждая модель делает маленький тест. ≈ $0.35, пара минут">
+        <Btn kind={diag?.running ? 'ghost' : 'primary'} icon={IconStethoscope} busy={diag?.running} onClick={async () => { try { setDiag(await post('/diag')) } catch (e) { toast(e.message, 'err') } }}>
+          {diag?.running ? 'Проверяю…' : 'Проверить все модели'}
+        </Btn>
+        {diag?.steps && (
+          <div className="diag">
+            {diag.steps.map((st) => (
+              <div key={st.id} className={`diag-row ${st.status}`}>
+                <span className="diag-ico">{st.status === 'ok' ? <IconCheck size={15} stroke={3} /> : st.status === 'fail' ? <IconX size={15} stroke={3} /> : st.status === 'running' ? <IconLoader2 size={15} className="spin" /> : <span className="dot" />}</span>
+                <div className="diag-body">
+                  <div className="diag-top"><b>{st.name}</b>{st.sec > 0 && <span className="hint">{st.sec} с</span>}</div>
+                  {st.msg && <span className={`diag-msg ${st.status}`}>{st.msg}</span>}
+                  {st.url && st.kind === 'img' && <img className="diag-media" src={st.url} alt="" />}
+                  {st.url && st.kind === 'video' && <video className="diag-media" src={st.url} controls playsInline preload="none" />}
+                  {st.url && st.kind === 'audio' && <audio src={st.url} controls preload="none" />}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
 
       <Card title="Качество по умолчанию">
         <Toggle value={s.auto_qa === '1'} onChange={(v) => set('auto_qa')(v ? '1' : '0')} label="ИИ-проверка кадров и видео" hint="Брак (текст в кадре, кривые лица) переделывается сам один раз — до дорогого оживления. ≈ 1 цент за проверку" />
@@ -45,6 +70,7 @@ export default function Settings({ onLogout }) {
         <Field label="Качество говорящих сцен">
           <Seg value={s.talk_resolution} onChange={set('talk_resolution')} options={[['480p', '480p · дешевле'], ['720p', '720p']]} />
         </Field>
+        <Toggle value={(s.fx_default || 'on') === 'on'} onChange={(v) => set('fx_default')(v ? 'on' : 'off')} label="Эффекты в новых роликах" hint="Наезд камеры на панчлайне, смена планов, звуки. Выключаются в каждом ролике бесплатно" />
         <Field label="Музыка">
           <Seg value={s.music_default} onChange={set('music_default')} options={[['ai', 'ИИ-трек'], ['off', 'Без музыки']]} />
         </Field>

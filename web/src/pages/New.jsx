@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus } from '@tabler/icons-react'
-import { get, post, usd } from '../api.js'
+import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus, IconVideo, IconX, IconTrendingUp, IconUpload } from '@tabler/icons-react'
+import { api, get, post, usd } from '../api.js'
 import { Btn, Card, Field, Modal, Seg, Toggle, useToast } from '../ui.jsx'
 
 const FORMATS = [
@@ -27,6 +27,12 @@ export default function NewVideo() {
   const [ideas, setIdeas] = useState(null)
   const [ideasOpen, setIdeasOpen] = useState(false)
   const [topic, setTopic] = useState('')
+  const [useTrends, setUseTrends] = useState(true)
+  const [trends, setTrends] = useState([])
+  const [refs, setRefs] = useState([])
+  const [ref, setRef] = useState(null)
+  const [refBusy, setRefBusy] = useState(false)
+  const refInput = React.useRef()
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }))
 
   useEffect(() => {
@@ -37,7 +43,29 @@ export default function NewVideo() {
     })
     get('/cast').then(setCast).catch(() => {})
     get('/music').then(setMusic).catch(() => {})
+    get('/refs').then(setRefs).catch(() => {})
+    get('/trends').then(setTrends).catch(() => {})
   }, [])
+
+  const uploadRef = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setRefBusy(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const r = await api('/refs', { method: 'POST', body: fd })
+      setRef(r)
+      setRefs((x) => [r, ...x])
+    } catch (x) { toast(x.message, 'err') }
+    setRefBusy(false)
+  }
+  const useRef_ = (r) => {
+    setF((x) => ({ ...x, ref_id: r.id, format: r.format, style: r.style, idea: x.idea || r.idea || '', rubric: '' }))
+    setRef(null)
+    toast('Образец выбран — ролик будет в этом формате')
+  }
 
   const pickRubric = (k) => {
     if (!k || f.rubric === k) return setF((x) => ({ ...x, rubric: '' }))
@@ -62,7 +90,7 @@ export default function NewVideo() {
   const loadIdeas = async () => {
     setIdeasOpen(true)
     setIdeas(null)
-    try { setIdeas(await post('/ideas', { format: f.format, style: f.style, lang: f.lang, topic })) } catch (e) { toast(e.message, 'err'); setIdeasOpen(false) }
+    try { setIdeas(await post('/ideas', { format: f.format, style: f.style, lang: f.lang, topic, trends: useTrends })) } catch (e) { toast(e.message, 'err'); setIdeasOpen(false) }
   }
   const create = async () => {
     try {
@@ -76,6 +104,37 @@ export default function NewVideo() {
   return (
     <div className="page narrow">
       <div className="page-head"><div><h1>Новый ролик</h1><div className="hint">Выбери формат и стиль — остальное сделает студия</div></div></div>
+
+      <Card title="По образцу" sub="Загрузи чужой ролик — сделаю свой в том же формате, но с новой шуткой"
+        right={<Btn small icon={IconUpload} busy={refBusy} onClick={() => refInput.current.click()}>{refBusy ? 'Разбираю…' : 'Загрузить'}</Btn>}>
+        <input ref={refInput} type="file" accept="video/*" hidden onChange={uploadRef} />
+        {f.ref_id && (
+          <div className="ref-chosen">
+            <IconVideo size={16} /><span>Образец: {refs.find((r) => r.id === f.ref_id)?.summary?.slice(0, 70) || 'выбран'}</span>
+            <button className="icon-btn sm" onClick={() => setF((x) => ({ ...x, ref_id: undefined }))} aria-label="Убрать образец"><IconX size={16} /></button>
+          </div>
+        )}
+        {ref && (
+          <div className="ref-card">
+            {ref.sheet && <img src={ref.sheet} alt="" />}
+            <div className="ref-body">
+              <b>{ref.summary}</b>
+              {ref.why_works && <span className="hint">Почему заходит: {ref.why_works}</span>}
+              <span className="hint">{({ meme: 'Мем-сцена', dialog: 'Мультик-диалог', fact: 'Факт' })[ref.format]} · {({ photo: 'Фотореализм', pixar: '3D-мульт', cartoon2d: '2D-мульт' })[ref.style]}</span>
+              <Btn kind="primary" icon={IconSparkles} onClick={() => useRef_(ref)}>Сделать по этому образцу</Btn>
+            </div>
+          </div>
+        )}
+        {!ref && refs.length > 0 && (
+          <div className="ref-list">
+            {refs.slice(0, 6).map((r) => (
+              <button key={r.id} className={`ref-chip ${f.ref_id === r.id ? 'on' : ''}`} onClick={() => setRef(r)}>
+                {r.sheet && <img src={r.sheet} alt="" />}<span>{r.summary?.slice(0, 60)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </Card>
 
       {meta && (
         <>
@@ -189,6 +248,16 @@ export default function NewVideo() {
         <div className="ideas-top">
           <input className="input" placeholder="Тема, например: кошки" value={topic} onChange={(e) => setTopic(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && loadIdeas()} />
           <Btn kind="primary" icon={IconSparkles} onClick={loadIdeas}>{ideas ? 'Ещё' : 'Придумать'}</Btn>
+        </div>
+        <div className="trend-row">
+          <Toggle value={useTrends} onChange={setUseTrends} label="Учитывать тренды" hint="Свежие темы дня, праздники и «в этот день в истории»" />
+          {useTrends && trends.length > 0 && (
+            <div className="trend-chips">
+              {trends.slice(0, 12).map((t, i) => (
+                <button key={i} className="trend-chip" onClick={() => setTopic(t.text)} title={t.src}><IconTrendingUp size={13} />{t.text.length > 48 ? t.text.slice(0, 48) + '…' : t.text}</button>
+              ))}
+            </div>
+          )}
         </div>
         {ideas === null && <div className="ideas-loading"><div className="skel" /><div className="skel" /><div className="skel" /></div>}
         {ideas && (

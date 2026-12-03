@@ -64,6 +64,11 @@ CREATE TABLE IF NOT EXISTS schedule (
   id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, at REAL, platforms TEXT DEFAULT '',
   status TEXT DEFAULT 'planned', error TEXT DEFAULT '', created REAL
 );
+CREATE TABLE IF NOT EXISTS video_stats (
+  project_id INTEGER, platform TEXT, views INTEGER DEFAULT 0, likes INTEGER DEFAULT 0, comments INTEGER DEFAULT 0,
+  shares INTEGER DEFAULT 0, updated REAL, UNIQUE(project_id, platform)
+);
+CREATE TABLE IF NOT EXISTS refs (id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, path TEXT, analysis TEXT);
 CREATE TABLE IF NOT EXISTS music (
   id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, name TEXT, path TEXT, duration REAL DEFAULT 0
 );
@@ -80,6 +85,12 @@ def _connect():
 _conn = _connect()
 _conn.executescript(SCHEMA)
 _conn.commit()
+for _sql in ("ALTER TABLE publications ADD COLUMN ext_id TEXT DEFAULT ''",):
+    try:
+        _conn.execute(_sql)
+        _conn.commit()
+    except sqlite3.OperationalError:
+        pass
 
 
 @contextmanager

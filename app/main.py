@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import autopilot, db, kie, llm, pipeline, prompts, publish, render
+from . import autopilot, db, extras, kie, llm, pipeline, prompts, publish, render
 from .config import (FORMATS, IMAGE_MODELS, KIE_LLM_MODELS, RUBRICS, VOICE_INFO, LANGS, MEDIA_DIR, SECRET_KEYS, STYLES, VIDEO_MODELS, VOICES, WEB_DIST)
 
 
@@ -24,8 +24,10 @@ async def lifespan(app):
         db.set_setting("public_url", os.environ["KADRO_PUBLIC_URL"])
     pipeline.resume_all()
     t = asyncio.create_task(autopilot.loop())
+    t2 = asyncio.create_task(extras.loop())
     yield
     t.cancel()
+    t2.cancel()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -158,7 +160,16 @@ async def create(body: dict):
     style = body.get("style") if body.get("style") in STYLES else "pixar"
     lang = body.get("lang") if body.get("lang") in LANGS else "ru"
     vm = body.get("video_model") if body.get("video_model") in VIDEO_MODELS else None
-    opts = {k: body[k] for k in ("mat", "voice", "sub_mode", "rubric", "voices", "music") if k in body and body[k] not in (None, "")}
+    opts = {k: body[k] for k in ("mat", "voice", "sub_mode", "rubric", "voices", "music", "fx") if k in body and body[k] not in (None, "")}
+    if body.get("ref_id"):
+        r = db.q1("SELECT analysis FROM refs WHERE id=?", (int(body["ref_id"]),))
+        if r:
+            import json as _j
+            a = _j.loads(r["analysis"])
+            opts["ref_rule"] = a.get("rule", "")
+            opts["ref_id"] = int(body["ref_id"])
+            if a.get("subtitles") in ("word", "phrase", "none"):
+                opts["sub_mode"] = a["subtitles"]
     opts["quality"] = body.get("quality") if body.get("quality") in ("draft", "final") else db.get_setting("default_quality")
     opts["cast"] = [int(x) for x in (body.get("cast") or []) if str(x).isdigit()][:3]
     pid = pipeline.create_project(fmt, style, lang, (body.get("idea") or "").strip(), vm,
@@ -175,13 +186,19 @@ async def get_project(pid: int):
         raise HTTPException(404)
     p["title"] = pipeline.nice_title(p["title"], p["script"], p["idea"]) if p["title"] else p["title"]
     card = _card(p)
-    card.update({"idea": p["idea"], "script": p["script"], "opts": {k: v for k, v in p["opts"].items() if k != "render_sig"},
+    card.update({"idea": p["idea"], "script": p["script"], "opts": {k: v for k, v in p["opts"].items() if k not in ("render_sig", "variants")},
                  "review_script": bool(p["review_script"]), "review_frames": bool(p["review_frames"]),
                  "publish_auto": bool(p["publish_auto"])})
     card["assets"] = [{"kind": a["kind"], "key": a["key"], "status": a["status"], "url": pipeline.media_rel(a["path"]),
                        "error": a["error"], "credits": a["credits"], "attempts": a["attempts"], "qa": a["meta"].get("qa"),
                        "duration": a["meta"].get("duration")} for a in db.assets(pid)]
     card["voice_mode"] = pipeline.voice_mode(p)
+    card["fx"] = pipeline.fx_on(p)
+    card["variants"] = [{"title": pipeline.nice_title(v["script"].get("title"), v["script"], ""), "top_text": v["script"].get("top_text", ""),
+                         "lines": [s.get("line") for s in v["script"].get("scenes", []) if s.get("line")],
+                         "score": v.get("score", 0), "why": v.get("why", "")} for v in (p["opts"].get("variants") or [])]
+    card["variant"] = p["opts"].get("variant", 0)
+    card["stats"] = db.q("SELECT platform, views, likes, comments, shares FROM video_stats WHERE project_id=?", (pid,))
     card["music_mode"] = pipeline.music_mode(p)
     card["music_volume"] = pipeline.music_volume(p)
     card["schedule"] = db.q("SELECT * FROM schedule WHERE project_id=? AND status='planned' ORDER BY at", (pid,))
@@ -261,7 +278,7 @@ async def options(pid: int, body: dict):
     if "hashtags" in body:
         sc["hashtags"] = [h.strip().lstrip("#") for h in body["hashtags"] if h.strip()]
     opts = p["opts"]
-    for k in ("sub_mode", "music", "voices"):
+    for k in ("sub_mode", "music", "voices", "fx"):
         if k in body:
             opts[k] = body[k]
     if "music_volume" in body:
@@ -279,9 +296,74 @@ async def options(pid: int, body: dict):
     if "publish_auto" in body:
         kw["publish_auto"] = int(bool(body["publish_auto"]))
     db.update_project(pid, **kw)
-    rerender = any(k in body for k in ("top_text", "sub_mode", "music", "music_volume", "trim", "voices"))
+    rerender = any(k in body for k in ("top_text", "sub_mode", "music", "music_volume", "trim", "voices", "fx"))
     if p["status"] in ("done", "failed", "stopped") and rerender and pid not in pipeline._running:
         pipeline.kick(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/variant")
+async def variant(pid: int, body: dict):
+    if pid in pipeline._running:
+        raise HTTPException(409, "Ролик сейчас генерируется")
+    pipeline.choose_variant(pid, int(body.get("n", 0)))
+    return {"ok": True}
+
+
+@app.post("/api/diag")
+async def diag_start():
+    extras.start_diag()
+    return extras.diag_state()
+
+
+@app.get("/api/diag")
+async def diag_get():
+    return extras.diag_state()
+
+
+@app.get("/api/trends")
+async def trends(refresh: int = 0):
+    if refresh or not extras.trends_list():
+        await extras.fetch_trends()
+    return extras.trends_list()
+
+
+@app.get("/api/analytics")
+async def analytics(refresh: int = 0):
+    if refresh:
+        await extras.fetch_stats()
+    return extras.analytics()
+
+
+@app.post("/api/refs")
+async def ref_upload(file: UploadFile):
+    data = await file.read()
+    if len(data) > 120 * 1024 * 1024:
+        raise HTTPException(400, "Видео больше 120 МБ")
+    d = MEDIA_DIR / "refs"
+    d.mkdir(exist_ok=True)
+    raw = d / f"ref_{int(time.time())}{Path(file.filename or 'v.mp4').suffix or '.mp4'}"
+    raw.write_bytes(data)
+    return await extras.analyze_reference(raw)
+
+
+@app.get("/api/refs")
+async def refs_list():
+    import json as _j
+    out = []
+    for r in db.q("SELECT * FROM refs ORDER BY id DESC LIMIT 12"):
+        a = _j.loads(r["analysis"])
+        a["id"] = r["id"]
+        out.append(a)
+    return out
+
+
+@app.delete("/api/refs/{rid}")
+async def ref_del(rid: int):
+    r = db.q1("SELECT path FROM refs WHERE id=?", (rid,))
+    if r:
+        Path(r["path"]).unlink(missing_ok=True)
+    db.ex("DELETE FROM refs WHERE id=?", (rid,))
     return {"ok": True}
 
 
@@ -461,7 +543,8 @@ async def delete(pid: int):
 @app.post("/api/ideas")
 async def ideas(body: dict):
     fmt = body.get("format") or ""
-    d = await llm.chat(prompts.ideas_messages(fmt, body.get("style") or "", body.get("lang") or "ru", body.get("topic") or ""), None, "ideas", 1.0)
+    tr = extras.trends_text() if body.get("trends", True) else None
+    d = await llm.chat(prompts.ideas_messages(fmt, body.get("style") or "", body.get("lang") or "ru", body.get("topic") or "", tr), None, "ideas", 1.0)
     items = d.get("ideas", [])
     items.sort(key=lambda i: -float(i.get("score") or 0))
     return items

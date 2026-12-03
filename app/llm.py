@@ -146,7 +146,7 @@ def _mock(messages):
         "scenes": [
             {"id": "s1", "shot": "Beekeeper opens the hive and looks down at a lazy bee drinking coffee", "speaker": "keeper", "line": "Ну и что вы тут лежите?", "action": "", "camera": "low angle"},
             {"id": "s2", "shot": "Bee looks up lazily from a pillow", "speaker": "bee", "line": "Воткни сюда розеточку, секунд на десять", "action": "", "camera": "close-up"},
-            {"id": "s3", "shot": "Beekeeper holds a mosquito fumigator, confused", "speaker": "keeper", "line": "Это же от комаров!", "action": "", "camera": "medium"},
+            {"id": "s3", "shot": "Beekeeper holds a mosquito fumigator, confused", "speaker": "keeper", "line": "Это же от комаров!", "action": "", "camera": "medium", "punch": True, "sfx": "boom"},
         ],
         "caption": "И снова здравствуйте", "hashtags": ["анекдот", "пчелы"], "audio": "",
     }

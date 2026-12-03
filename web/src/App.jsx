@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { IconMovie, IconPlus, IconRobot, IconBroadcast, IconPalette, IconSettings, IconLogout, IconCalendarEvent, IconUsers } from '@tabler/icons-react'
+import { IconMovie, IconPlus, IconRobot, IconBroadcast, IconPalette, IconSettings, IconLogout, IconCalendarEvent, IconUsers, IconChartBar } from '@tabler/icons-react'
 import { get, post, put } from './api.js'
 import { ToastHost } from './ui.jsx'
 import Login from './pages/Login.jsx'
@@ -14,6 +14,7 @@ const Brand = lazy(() => import('./pages/Brand.jsx'))
 const Settings = lazy(() => import('./pages/Settings.jsx'))
 const Cast = lazy(() => import('./pages/Cast.jsx'))
 const Calendar = lazy(() => import('./pages/Calendar.jsx'))
+const Stats = lazy(() => import('./pages/Stats.jsx'))
 
 const NAV = [
   ['/', 'Ролики', IconMovie],
@@ -28,6 +29,7 @@ const SIDE = [
   ['/calendar', 'Календарь', IconCalendarEvent],
   ['/cast', 'Труппа', IconUsers],
   ['/autopilot', 'Автопилот', IconRobot],
+  ['/stats', 'Статистика', IconChartBar],
   ['/channels', 'Каналы', IconBroadcast],
   ['/brand', 'Бренд и музыка', IconPalette],
 ]
@@ -100,6 +102,7 @@ export default function App() {
               <Route path="/brand" element={<Brand />} />
               <Route path="/cast" element={<Cast />} />
               <Route path="/calendar" element={<Calendar />} />
+              <Route path="/stats" element={<Stats />} />
               <Route path="/settings" element={<Settings onLogout={logout} />} />
               <Route path="*" element={<Home />} />
             </Routes>

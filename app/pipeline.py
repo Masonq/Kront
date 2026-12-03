@@ -308,17 +308,57 @@ def _apply_cast(p, sc):
 
 
 async def _write_script(p):
+    """Комната сценаристов: 3 варианта с разных углов, редактор оценивает, лучший — основной."""
     extra = "Light swearing is allowed if it makes the punchline land." if p["opts"].get("mat") else "No swearing."
-    msgs = prompts.script_messages(p["format"], p["style"], p["lang"], p["idea"] or "", extra,
-                                   p["opts"].get("rubric"), _cast_payload(p["opts"].get("cast")))
-    try:
-        sc = await llm.chat(msgs, p["id"], "script")
-    except Exception as e:
-        db.log(p["id"], f"Сценарий: {str(e)[:150]} — пробую ещё раз", "warn")
+    if p["opts"].get("ref_rule"):
+        extra += "\nREFERENCE FORMAT (follow it closely, but new joke and new characters): " + p["opts"]["ref_rule"]
+    cast = _cast_payload(p["opts"].get("cast"))
+
+    async def one(angle):
+        msgs = prompts.script_messages(p["format"], p["style"], p["lang"], p["idea"] or "", extra + "\n" + angle,
+                                       p["opts"].get("rubric"), cast)
+        try:
+            return _apply_cast(p, _clean_script(await llm.chat(msgs, p["id"], "script"), p["format"]))
+        except Exception as e:
+            db.log(p["id"], f"Вариант сценария не вышел: {str(e)[:120]}", "warn")
+            return None
+
+    variants = [v for v in await asyncio.gather(*[one(a) for a in prompts.ANGLES]) if v and v.get("scenes")]
+    if not variants:
         await asyncio.sleep(3)
-        sc = await llm.chat(msgs, p["id"], "script")
-    sc = _clean_script(sc, p["format"])
-    return _apply_cast(p, sc)
+        v = await one(prompts.ANGLES[0])
+        if not v:
+            raise RuntimeError("Сценарист не ответил — проверь ключ и баланс Kie")
+        variants = [v]
+    scores, why, best = [0] * len(variants), [""] * len(variants), 0
+    if len(variants) > 1:
+        try:
+            r = await llm.chat(prompts.critic_messages(variants, p["lang"]), p["id"], "critic")
+            scores = [float(x) for x in (r.get("scores") or [])][:len(variants)] + [0] * len(variants)
+            scores = scores[:len(variants)]
+            why = [str(x) for x in (r.get("why") or [])][:len(variants)] + [""] * len(variants)
+            why = why[:len(variants)]
+            best = max(range(len(variants)), key=lambda i: scores[i])
+        except Exception as e:
+            db.log(p["id"], f"Редактор не оценил варианты ({str(e)[:80]}) — беру первый", "warn")
+    opts = db.project(p["id"])["opts"]
+    opts["variants"] = [{"script": v, "score": scores[i], "why": why[i]} for i, v in enumerate(variants)]
+    opts["variant"] = best
+    db.update_project(p["id"], opts=opts)
+    db.log(p["id"], f"Комната сценаристов: {len(variants)} варианта, лучший — №{best + 1}" + (f" ({scores[best]:.0f}/10)" if scores[best] else ""))
+    return variants[best]
+
+
+def choose_variant(pid, n):
+    p = db.project(pid)
+    vs = p["opts"].get("variants") or []
+    if not (0 <= n < len(vs)):
+        raise RuntimeError("Нет такого варианта")
+    sc = vs[n]["script"]
+    opts = p["opts"]
+    opts["variant"] = n
+    db.update_project(pid, script=sc, title=nice_title(sc.get("title"), sc, p["idea"]), opts=opts)
+    db.log(pid, f"Выбран вариант сценария №{n + 1}")
 
 
 async def _pipeline(pid):
@@ -436,17 +476,24 @@ async def _pipeline(pid):
     music_task = asyncio.create_task(_music(p, sc))
     await asyncio.gather(*[one_clip(s) for s in scenes])
     music = await music_task
+    sfx_files = {}
+    if fx_on(p):
+        for name in {s.get("sfx") for s in scenes if s.get("sfx")}:
+            f = await sfx_file(name, p["id"])
+            if f:
+                sfx_files[name] = f
 
     # 6. Склейка (только если что-то изменилось)
     p = db.project(pid)
     o = p["opts"]
     sig = "|".join(Path(clips[s["id"]]).name for s in scenes) + "|" + "|".join(Path(v).name for v in voices.values())
     sig += "|" + _brand_sig() + "|" + str(o.get("sub_mode", "")) + "|" + sc.get("top_text", "")
-    sig += "|" + json.dumps([music and Path(music).name, music_volume(p), o.get("trim", {})], default=str)
+    sig += "|" + json.dumps([music and Path(music).name, music_volume(p), o.get("trim", {}), fx_on(p), sorted(sfx_files),
+                             [(s.get("punch"), s.get("sfx")) for s in scenes]], default=str)
     if not (p["final"] and Path(p["final"]).exists() and o.get("render_sig") == sig):
         _set_progress(pid, "render", 0.1)
         db.log(pid, "Склеиваю ролик")
-        final, dur, cov = await asyncio.to_thread(_render, p, sc, clips, voices, music)
+        final, dur, cov = await asyncio.to_thread(_render, p, sc, clips, voices, music, sfx_files)
         opts = db.project(pid)["opts"]
         opts["render_sig"] = sig
         db.update_project(pid, final=final, duration=dur, cover=cov, opts=opts)
@@ -462,6 +509,38 @@ async def _pipeline(pid):
         opts["published_auto"] = True
         db.update_project(pid, opts=opts)
         await publish.publish_all(pid)
+
+
+# ---------- эффекты ----------
+def fx_on(p):
+    return (p["opts"].get("fx") or db.get_setting("fx_default") or "on") == "on"
+
+
+_sfx_lock = asyncio.Lock()
+
+
+async def sfx_file(name, pid=None):
+    """Звуковой эффект: генерируется один раз на весь сервис и дальше берётся из библиотеки."""
+    d = MEDIA_DIR / "sfx"
+    d.mkdir(exist_ok=True)
+    dst = d / f"{name}.mp3"
+    if dst.exists():
+        return str(dst)
+    async with _sfx_lock:
+        if dst.exists():
+            return str(dst)
+        try:
+            dur = {"laugh": 3.0, "crickets": 2.5, "fail": 2.5, "dramatic": 2.5}.get(name, 1.4)
+            tid = await kie.create_task("elevenlabs/sound-effect-v2", {"text": prompts.SFX[name], "duration_seconds": dur,
+                                                                         "prompt_influence": 0.6, "output_format": "mp3_44100_128"})
+            urls, cr = await kie.poll(tid, 300)
+            await kie.download(urls[0], dst)
+            db.add_spend(pid, "kie", f"sfx:{name}", credits=cr)
+            return str(dst)
+        except Exception as e:
+            if pid:
+                db.log(pid, f"Звук «{name}» не получился: {str(e)[:100]}", "warn")
+            return None
 
 
 # ---------- музыка ----------
@@ -562,6 +641,7 @@ def _clean_script(sc, fmt):
             "id": sid, "in_shot": in_shot, "shot": str(s.get("shot") or ""), "action": str(s.get("action") or ""),
             "camera": str(s.get("camera") or ""), "speaker": sp if (sp in ids or sp == "narrator") else "",
             "line": str(s.get("line") or ""), "emotion": str(s.get("emotion") or ""),
+            "punch": bool(s.get("punch")), "sfx": str(s.get("sfx") or "") if str(s.get("sfx") or "") in prompts.SFX else "",
         })
     if fmt == "fact":
         for s in scenes:
@@ -574,7 +654,7 @@ def _clean_script(sc, fmt):
     }
 
 
-def _render(p, sc, clips, voices, music=None):
+def _render(p, sc, clips, voices, music=None, sfx_files=None):
     d = pdir(p)
     work = d / "render"
     if work.exists():
@@ -584,6 +664,9 @@ def _render(p, sc, clips, voices, music=None):
     trim = p["opts"].get("trim") or {}
     chars = [c["id"] for c in sc.get("characters", [])]
     parts, nar_parts, events = [], [], []
+    fx = fx_on(p)
+    sfx_files = sfx_files or {}
+    sfx_track = []
     t = 0.0
     for i, s in enumerate(sc["scenes"]):
         clip = clips[s["id"]]
@@ -601,7 +684,7 @@ def _render(p, sc, clips, voices, music=None):
             else:
                 span, L = None, min(cd, 4.0)
             st = min(cut_a, max(0.0, cd - 1.0))
-            L = render.normalize(clip, part, st, min(cd, st + L), target=L)
+            L = render.normalize(clip, part, st, min(cd, st + L), target=L, zoom="push" if fx and s.get("punch") else None)
             nar_parts.append((nar, L))
             if nar and line:
                 for w, a, b in render.word_times(line, nar, span, p["lang"]):
@@ -617,11 +700,20 @@ def _render(p, sc, clips, voices, music=None):
                 st, en = 0.0, cd
             st = min(st + cut_a, en - 0.6)
             en = max(st + 0.6, en - cut_b)
-            L = render.normalize(clip, part, st, en)
+            zoom = None
+            if fx and s.get("punch"):
+                zoom = "push"
+            elif fx and fmt == "dialog" and i % 2 == 1:
+                zoom = "tight"
+            L = render.normalize(clip, part, st, en, zoom=zoom)
             if line and span:
                 for w, a, b in render.word_times(line, clip, span, p["lang"]):
                     if t + b - st > t and a - st < L:
                         events.append((w, t + max(0, a - st), t + min(L, b - st), spk))
+        name = s.get("sfx")
+        if fx and name in sfx_files:
+            early = name in ("whoosh", "pop", "ding")
+            sfx_track.append((sfx_files[name], t + (0.05 if early else max(0.0, L - 0.45))))
         parts.append(part)
         t += L
     base = work / "base.mp4"
@@ -642,7 +734,7 @@ def _render(p, sc, clips, voices, music=None):
     logo_path = (MEDIA_DIR / logo.split("/media/", 1)[1]) if logo and "/media/" in logo else None
     final = d / f"final_{int(time.time())}.mp4"
     render.finalize(base, ass, final, logo_path, s.get("watermark_pos", "bottom"), float(s.get("watermark_opacity") or 0.55),
-                    narration=nar, bed_volume=0.28 if nar else 1.0, music=music, music_volume=music_volume(p))
+                    narration=nar, bed_volume=0.28 if nar else 1.0, music=music, music_volume=music_volume(p), sfx=sfx_track)
     cov = d / f"cover_{int(time.time())}.jpg"
     first = sc["scenes"][0]["id"] if sc.get("scenes") else None
     fr = db.asset(p["id"], "frame", first) if first else None
