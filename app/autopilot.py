@@ -7,6 +7,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from . import db, llm, pipeline, prompts, publish
+from .config import RUBRICS
 
 TZ = ZoneInfo("Europe/Belgrade")
 
@@ -48,18 +49,62 @@ async def tick():
     styles = [x for x in s["autopilot_styles"].split(",") if x] or ["pixar"]
     langs = [x for x in s["autopilot_langs"].split(",") if x] or ["ru"]
     fmt, style, lang = random.choice(fmts), random.choice(styles), random.choice(langs)
+    rubrics = [r for r in s.get("autopilot_rubrics", "").split(",") if r in RUBRICS and RUBRICS[r]["format"] in fmts]
+    rubric = None
+    if rubrics and random.random() < 0.75:
+        rubric = random.choice(rubrics)
+        fmt = RUBRICS[rubric]["format"]
+        if RUBRICS[rubric]["style"] in styles:
+            style = RUBRICS[rubric]["style"]
     if fmt == "fact" and style == "cartoon2d":
         style = random.choice([x for x in styles if x != "cartoon2d"] or ["photo"])
+    cast = []
+    if fmt == "dialog" and s.get("autopilot_cast") == "1" and random.random() < 0.6:
+        members = db.q("SELECT id FROM cast_members WHERE style=?", (style,))
+        if members:
+            cast = [m["id"] for m in random.sample(members, min(len(members), random.choice([1, 2])))]
     topics = [t.strip() for t in s["autopilot_topics"].split("\n") if t.strip()]
     topic = random.choice(topics) if topics else ""
+    if rubric:
+        topic = (topic + "; " if topic else "") + RUBRICS[rubric]["rule"]
     idea = await pick_idea(fmt, style, lang, topic)
+    opts = {"rubric": rubric, "cast": cast, "quality": "final"}
     pipeline.create_project(fmt, style, lang, idea, review_script=False, review_frames=False,
-                            publish_auto=s["autopilot_publish"] == "1", autopilot=True)
+                            publish_auto=s["autopilot_publish"] == "1", autopilot=True,
+                            opts={k: v for k, v in opts.items() if v})
+
+
+async def run_schedule(force=False):
+    """Публикация запланированного: раз в минуту отправляет всё, у чего подошло время."""
+    if db.get_setting("queue_paused") == "1" and not force:
+        return
+    due = db.q("SELECT * FROM schedule WHERE status='planned' AND at<=? ORDER BY at", (time.time(),))
+    for it in due:
+        p = db.project(it["project_id"])
+        if not p:
+            db.ex("UPDATE schedule SET status='failed', error='ролик удалён' WHERE id=?", (it["id"],))
+            continue
+        if p["status"] != "done":
+            continue  # подождём, пока ролик доделается
+        db.ex("UPDATE schedule SET status='working' WHERE id=?", (it["id"],))
+        plats = [x for x in (it["platforms"] or "").split(",") if x]
+        await publish.publish_all(p["id"], plats or None)
+        st = publish.status(p["id"])
+        if not st:
+            db.ex("UPDATE schedule SET status='failed', error='нет подключённых каналов' WHERE id=?", (it["id"],))
+            continue
+        bad = [k for k, v in st.items() if (not plats or k in plats) and v["status"] == "failed"]
+        db.ex("UPDATE schedule SET status=?, error=? WHERE id=?",
+              ("failed" if bad else "done", ", ".join(bad), it["id"]))
 
 
 async def loop():
     last_ig = 0.0
     while True:
+        try:
+            await run_schedule()
+        except Exception:
+            traceback.print_exc()
         try:
             await tick()
             if time.time() - last_ig > 6 * 3600:

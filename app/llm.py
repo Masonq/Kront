@@ -28,7 +28,8 @@ async def _kie_chat_one(model, messages, pid, what, json_mode, effort):
     key = db.get_setting("kie_key").strip()
     if not key:
         raise LLMError("Не задан ключ Kie.ai (Настройки → Ключи)")
-    msgs = [{"role": m["role"], "content": [{"type": "text", "text": m["content"]}]} for m in messages]
+    msgs = [{"role": m["role"], "content": m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]}
+            for m in messages]
     body = {"messages": msgs, "stream": False, "include_thoughts": False, "reasoning_effort": effort}
     h = {"Authorization": f"Bearer {key}"}
     urls = [f"https://api.kie.ai/{model}/v1/chat/completions", f"https://api.kie.ai/api/v1/{model}/v1/chat/completions"]
@@ -112,7 +113,17 @@ def parse_json(text):
 
 
 def _mock(messages):
-    sys = messages[0]["content"]
+    sys = messages[0]["content"] if isinstance(messages[0]["content"], str) else "QA"
+    if "QA" in sys[:40] or "QUALITY" in sys:
+        return {"ok": True, "text": False, "issues": []}
+    if "TRANSLATE" in sys:
+        import json as _j
+        data = _j.loads(messages[1]["content"])
+        for s in data.get("scenes", []):
+            if s.get("line"):
+                s["line"] = "EN: " + s["line"]
+        data["top_text"] = ("EN: " + data["top_text"]) if data.get("top_text") else ""
+        return data
     if "IDEAS" in sys:
         return {"ideas": [{"idea": f"Тестовая идея {i}", "format": "dialog", "style": "pixar", "score": 9 - i, "why": "mock"} for i in range(6)]}
     if "FORMAT=meme" in sys:

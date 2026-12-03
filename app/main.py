@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 
 from . import autopilot, db, kie, llm, pipeline, prompts, publish, render
-from .config import (FORMATS, IMAGE_MODELS, KIE_LLM_MODELS, LANGS, MEDIA_DIR, SECRET_KEYS, STYLES, VIDEO_MODELS, VOICES, WEB_DIST)
+from .config import (FORMATS, IMAGE_MODELS, KIE_LLM_MODELS, RUBRICS, VOICE_INFO, LANGS, MEDIA_DIR, SECRET_KEYS, STYLES, VIDEO_MODELS, VOICES, WEB_DIST)
 
 
 @asynccontextmanager
@@ -52,7 +52,7 @@ def authed(req: Request):
 @app.middleware("http")
 async def guard(req: Request, call_next):
     path = req.url.path
-    open_paths = ("/api/state", "/api/login", "/api/setup", "/api/oauth/tiktok")
+    open_paths = ("/api/state", "/api/login", "/api/setup", "/api/oauth/tiktok", "/api/hook")
     if path.startswith("/api/") and not path.startswith(open_paths) and not authed(req):
         return JSONResponse({"detail": "auth"}, status_code=401)
     resp = await call_next(req)
@@ -105,7 +105,11 @@ async def logout(req: Request):
 @app.get("/api/meta")
 async def meta():
     return {"formats": FORMATS, "styles": {k: v["label"] for k, v in STYLES.items()}, "video_models": VIDEO_MODELS,
-            "image_models": IMAGE_MODELS, "kie_llm_models": KIE_LLM_MODELS, "voices": VOICES, "langs": {"ru": "Русский", "en": "English"}}
+            "image_models": IMAGE_MODELS, "kie_llm_models": KIE_LLM_MODELS, "voices": VOICES,
+            "voice_info": {k: {"label": v[0], "g": v[1]} for k, v in VOICE_INFO.items()},
+            "voice_preview": "https://static.aiquickdraw.com/elevenlabs/voice/{id}.mp3",
+            "rubrics": {k: {kk: v[kk] for kk in ("label", "format", "style", "note")} for k, v in RUBRICS.items()},
+            "langs": {"ru": "Русский", "en": "English"}}
 
 
 # ---------- проекты ----------
@@ -116,6 +120,7 @@ def _card(p):
         "review": p["review"], "progress": p["progress"], "error": p["error"], "cover": pipeline.media_rel(p["cover"]),
         "final": pipeline.media_rel(p["final"]), "duration": p["duration"], "credits": p["credits"], "usd": p["usd"],
         "autopilot": bool(p["autopilot"]), "video_model": p["video_model"],
+        "quality": (p["opts"] or {}).get("quality", "final") if isinstance(p["opts"], dict) else "final",
     }
 
 
@@ -130,7 +135,11 @@ async def projects(status: str = ""):
         except Exception:
             sc = {}
         r["title"] = pipeline.nice_title(r["title"], sc, r["idea"]) if r["title"] else r["title"]
-        r["script"], r["opts"] = {}, {}
+        try:
+            op = _j.loads(r["opts"] or "{}")
+        except Exception:
+            op = {}
+        r["script"], r["opts"] = {}, {"quality": op.get("quality", "final")}
         if not r["cover"]:
             fr = db.q1("SELECT path FROM assets WHERE project_id=? AND kind='frame' AND status='done' ORDER BY key LIMIT 1", (r["id"],))
             r["cover"] = fr["path"] if fr else ""
@@ -149,7 +158,9 @@ async def create(body: dict):
     style = body.get("style") if body.get("style") in STYLES else "pixar"
     lang = body.get("lang") if body.get("lang") in LANGS else "ru"
     vm = body.get("video_model") if body.get("video_model") in VIDEO_MODELS else None
-    opts = {k: body[k] for k in ("mat", "voice", "sub_mode") if k in body}
+    opts = {k: body[k] for k in ("mat", "voice", "sub_mode", "rubric", "voices", "music") if k in body and body[k] not in (None, "")}
+    opts["quality"] = body.get("quality") if body.get("quality") in ("draft", "final") else db.get_setting("default_quality")
+    opts["cast"] = [int(x) for x in (body.get("cast") or []) if str(x).isdigit()][:3]
     pid = pipeline.create_project(fmt, style, lang, (body.get("idea") or "").strip(), vm,
                                   review_script=bool(body.get("review_script", True)),
                                   review_frames=bool(body.get("review_frames", False)),
@@ -168,7 +179,16 @@ async def get_project(pid: int):
                  "review_script": bool(p["review_script"]), "review_frames": bool(p["review_frames"]),
                  "publish_auto": bool(p["publish_auto"])})
     card["assets"] = [{"kind": a["kind"], "key": a["key"], "status": a["status"], "url": pipeline.media_rel(a["path"]),
-                       "error": a["error"], "credits": a["credits"], "attempts": a["attempts"]} for a in db.assets(pid)]
+                       "error": a["error"], "credits": a["credits"], "attempts": a["attempts"], "qa": a["meta"].get("qa"),
+                       "duration": a["meta"].get("duration")} for a in db.assets(pid)]
+    card["voice_mode"] = pipeline.voice_mode(p)
+    card["music_mode"] = pipeline.music_mode(p)
+    card["music_volume"] = pipeline.music_volume(p)
+    card["schedule"] = db.q("SELECT * FROM schedule WHERE project_id=? AND status='planned' ORDER BY at", (pid,))
+    # цена перевода черновика в финал: только видео сцен
+    n = len(p["script"].get("scenes", []))
+    vm = VIDEO_MODELS.get(p["video_model"] or "veo3_fast", {"credits": 65})
+    card["upgrade_usd"] = round(n * vm["credits"] * 0.005, 2)
     card["events"] = db.q("SELECT ts, level, text FROM events WHERE project_id=? ORDER BY id DESC LIMIT 60", (pid,))
     card["pubs"] = publish.status(pid)
     card["running"] = pid in pipeline._running
@@ -241,14 +261,180 @@ async def options(pid: int, body: dict):
     if "hashtags" in body:
         sc["hashtags"] = [h.strip().lstrip("#") for h in body["hashtags"] if h.strip()]
     opts = p["opts"]
-    if "sub_mode" in body:
-        opts["sub_mode"] = body["sub_mode"]
+    for k in ("sub_mode", "music", "voices"):
+        if k in body:
+            opts[k] = body[k]
+    if "music_volume" in body:
+        opts["music_volume"] = max(0.0, min(0.6, float(body["music_volume"])))
+    if "trim" in body:
+        tr = opts.get("trim") or {}
+        for sid, v in (body["trim"] or {}).items():
+            a, b = float(v[0] or 0), float(v[1] or 0)
+            if a <= 0.01 and b <= 0.01:
+                tr.pop(sid, None)
+            else:
+                tr[sid] = [round(max(0, a), 2), round(max(0, b), 2)]
+        opts["trim"] = tr
     kw = {"script": sc, "opts": opts}
     if "publish_auto" in body:
         kw["publish_auto"] = int(bool(body["publish_auto"]))
     db.update_project(pid, **kw)
-    if p["status"] == "done" and ("top_text" in body or "sub_mode" in body):
+    rerender = any(k in body for k in ("top_text", "sub_mode", "music", "music_volume", "trim", "voices"))
+    if p["status"] in ("done", "failed", "stopped") and rerender and pid not in pipeline._running:
         pipeline.kick(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/upgrade")
+async def upgrade(pid: int):
+    pipeline.upgrade(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/translate")
+async def translate(pid: int, body: dict):
+    lang = body.get("lang") if body.get("lang") in LANGS else "en"
+    nid = await pipeline.translate(pid, lang)
+    return {"id": nid}
+
+
+@app.post("/api/projects/{pid}/to_cast")
+async def to_cast(pid: int, body: dict):
+    cid = pipeline.add_to_cast(pid, body.get("char_id", ""))
+    return {"id": cid}
+
+
+@app.post("/api/projects/{pid}/schedule")
+async def schedule_add(pid: int, body: dict):
+    at = float(body.get("at") or 0)
+    if at < time.time() - 60:
+        raise HTTPException(400, "Время уже прошло")
+    plats = [x for x in (body.get("platforms") or []) if x in publish.PLATFORMS]
+    sid = db.ex("INSERT INTO schedule(project_id,at,platforms,status,created) VALUES(?,?,?,?,?)",
+                (pid, at, ",".join(plats), "planned", time.time()))
+    db.log(pid, "Публикация запланирована")
+    return {"id": sid}
+
+
+# ---------- календарь ----------
+@app.get("/api/schedule")
+async def schedule_list():
+    rows = db.q("""SELECT s.*, p.title, p.cover, p.format, p.style, p.status pstatus, p.idea FROM schedule s
+                   LEFT JOIN projects p ON p.id=s.project_id WHERE s.at > ? ORDER BY s.at""", (time.time() - 7 * 86400,))
+    for r in rows:
+        r["cover"] = pipeline.media_rel(r["cover"])
+        r["title"] = pipeline.nice_title(r["title"] or "", {}, r["idea"] or "")
+    return {"items": rows, "paused": db.get_setting("queue_paused") == "1"}
+
+
+@app.put("/api/schedule/{sid}")
+async def schedule_edit(sid: int, body: dict):
+    if "at" in body:
+        db.ex("UPDATE schedule SET at=?, status='planned', error='' WHERE id=?", (float(body["at"]), sid))
+    if "platforms" in body:
+        db.ex("UPDATE schedule SET platforms=? WHERE id=?", (",".join(body["platforms"]), sid))
+    return {"ok": True}
+
+
+@app.delete("/api/schedule/{sid}")
+async def schedule_del(sid: int):
+    db.ex("DELETE FROM schedule WHERE id=?", (sid,))
+    return {"ok": True}
+
+
+@app.post("/api/schedule/{sid}/now")
+async def schedule_now(sid: int):
+    db.ex("UPDATE schedule SET at=? WHERE id=?", (time.time() - 1, sid))
+    asyncio.create_task(autopilot.run_schedule(force=True))
+    return {"ok": True}
+
+
+# ---------- труппа ----------
+@app.get("/api/cast")
+async def cast_list():
+    return db.q("SELECT * FROM cast_members ORDER BY uses DESC, id DESC")
+
+
+@app.post("/api/cast")
+async def cast_create(body: dict):
+    """Новый герой вручную: картинка генерируется (≈ $0.09)."""
+    name = (body.get("name") or "").strip() or "Герой"
+    look = (body.get("look") or "").strip()
+    style = body.get("style") if body.get("style") in STYLES else "pixar"
+    if not look:
+        raise HTTPException(400, "Опиши внешность героя")
+    if any("\u0400" <= ch <= "\u04FF" for ch in look):
+        tr = await llm.chat([{"role": "system", "content": 'Translate to English a precise visual description for an image generator. Return ONLY JSON {"look":"..."}'},
+                             {"role": "user", "content": look}], None, "cast")
+        look = tr.get("look") or look
+    model = db.get_setting("image_model") or "nano-banana-pro"
+    tid = await kie.create_task(model, {"prompt": prompts.character_prompt(style, {"look": look}), "image_input": [],
+                                        "aspect_ratio": "1:1", "output_format": "png", "resolution": "1K"})
+    urls, cr = await kie.poll(tid, 600)
+    d = MEDIA_DIR / "cast"
+    d.mkdir(exist_ok=True)
+    dst = d / f"cast_{int(time.time())}.png"
+    await kie.download(urls[0], dst)
+    db.add_spend(None, "kie", "cast", credits=cr)
+    vid = body.get("voice_id") if body.get("voice_id") in VOICE_INFO else pipeline.default_voice(0, look)
+    cid = db.ex("INSERT INTO cast_members(created,name,look,voice,voice_id,style,image) VALUES(?,?,?,?,?,?,?)",
+                (time.time(), name, look, "", vid, style, pipeline.media_rel(dst)))
+    return {"id": cid}
+
+
+@app.put("/api/cast/{cid}")
+async def cast_edit(cid: int, body: dict):
+    for k in ("name", "look", "voice_id", "voice"):
+        if k in body:
+            db.ex(f"UPDATE cast_members SET {k}=? WHERE id=?", (str(body[k]), cid))
+    return {"ok": True}
+
+
+@app.delete("/api/cast/{cid}")
+async def cast_del(cid: int):
+    db.ex("DELETE FROM cast_members WHERE id=?", (cid,))
+    return {"ok": True}
+
+
+# ---------- музыка ----------
+@app.get("/api/music")
+async def music_list():
+    rows = db.q("SELECT * FROM music ORDER BY id DESC")
+    for r in rows:
+        r["url"] = pipeline.media_rel(r["path"])
+    return rows
+
+
+@app.post("/api/music")
+async def music_upload(file: UploadFile):
+    data = await file.read()
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(400, "Файл больше 25 МБ")
+    d = MEDIA_DIR / "music"
+    d.mkdir(exist_ok=True)
+    raw = d / f"up_{int(time.time())}"
+    raw.write_bytes(data)
+    dst = d / f"track_{int(time.time())}.mp3"
+    try:
+        render.run(["ffmpeg", "-y", "-v", "error", "-i", str(raw), "-vn", "-ac", "2", "-ar", "48000", "-b:a", "192k", str(dst)])
+    finally:
+        raw.unlink(missing_ok=True)
+    name = (file.filename or "Трек").rsplit(".", 1)[0][:60]
+    mid = db.ex("INSERT INTO music(created,name,path,duration) VALUES(?,?,?,?)", (time.time(), name, str(dst), render.duration(dst)))
+    return {"id": mid}
+
+
+@app.delete("/api/music/{mid}")
+async def music_del(mid: int):
+    r = db.q1("SELECT path FROM music WHERE id=?", (mid,))
+    if r:
+        Path(r["path"]).unlink(missing_ok=True)
+    db.ex("DELETE FROM music WHERE id=?", (mid,))
+    return {"ok": True}
+
+
+@app.post("/api/hook")
+async def hook():
     return {"ok": True}
 
 

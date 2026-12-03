@@ -253,7 +253,8 @@ def is_silent(path):
     return float(m.group(1)) < -70
 
 
-def finalize(video, ass_path, dst, logo=None, wm_pos="bottom", wm_opacity=0.55, narration=None, bed_volume=1.0):
+def finalize(video, ass_path, dst, logo=None, wm_pos="bottom", wm_opacity=0.55, narration=None, bed_volume=1.0,
+             music=None, music_volume=0.14):
     inputs = ["-i", str(video)]
     fc = []
     vlast = "0:v"
@@ -267,13 +268,28 @@ def finalize(video, ass_path, dst, logo=None, wm_pos="bottom", wm_opacity=0.55, 
         vlast = "v1"
     fc.append(f"[{vlast}]ass='{assp}':fontsdir='{fontsdir}'[v]")
     a_in = "0:a"
+    idx = 2 if (logo and Path(logo).exists()) else 1
     if narration:
-        idx = 2 if (logo and Path(logo).exists()) else 1
         inputs += ["-i", str(narration)]
         fc.append(f"[0:a]volume={bed_volume}[bed];[{idx}:a]aresample=48000,aformat=channel_layouts=stereo[nar];"
                   f"[bed][nar]amix=inputs=2:duration=first:normalize=0[mix]")
         a_in = "mix"
-    if narration or not is_silent(video):
+        idx += 1
+    silent = not narration and is_silent(video)
+    if music and Path(music).exists():
+        total = duration(video)
+        inputs += ["-stream_loop", "-1", "-i", str(music)]
+        fc.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.3f},"
+                  f"afade=t=in:d=0.4,afade=t=out:st={max(0, total - 1.2):.3f}:d=1.2,volume={music_volume:.3f}[mus]")
+        if silent:
+            fc.append("[mus]anull[mix2]")
+        else:
+            # музыка приглушается под речью
+            fc.append(f"[{a_in}]asplit=2[sp1][sp2];[mus][sp1]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=350[duck];"
+                      f"[sp2][duck]amix=inputs=2:duration=first:normalize=0[mix2]")
+        a_in = "mix2"
+        silent = False
+    if not silent:
         fc.append(f"[{a_in}]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]")
     else:
         fc.append(f"[{a_in}]anull[a]")

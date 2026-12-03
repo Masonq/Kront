@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
-  IconArrowLeft, IconRefresh, IconPlayerStop, IconTrash, IconCheck, IconPencil, IconDownload, IconSend,
+  IconArrowLeft, IconRefresh, IconPlayerStop, IconTrash, IconCheck, IconDownload, IconSend,
   IconBrandTelegram, IconBrandYoutube, IconBrandInstagram, IconBrandTiktok, IconPhoto, IconMovie, IconUser,
-  IconLoader2, IconAlertTriangle, IconChevronDown, IconExternalLink, IconWand, IconDeviceFloppy, IconPlayerPlay,
+  IconLoader2, IconAlertTriangle, IconChevronDown, IconChevronUp, IconExternalLink, IconWand, IconDeviceFloppy, IconPlayerPlay,
+  IconLanguage, IconUserPlus, IconSparkles, IconCalendarPlus, IconPlus, IconScissors, IconX,
 } from '@tabler/icons-react'
 import { get, post, put, del, usd, STAGES, FORMAT_LABEL, STYLE_LABEL } from '../api.js'
-import { AutoText, Badge, Bar, Btn, Card, Field, Modal, Seg, Toggle, usePoll, useToast } from '../ui.jsx'
+import { AutoText, Badge, Bar, Btn, Card, Chips, Field, Modal, Seg, Toggle, VoicePick, fmtDate, fmtTime, fromLocalInput, toLocalInput, usePoll, useToast } from '../ui.jsx'
 import { stageLabel } from './Home.jsx'
 
 const PLAT = [
@@ -31,6 +32,31 @@ function AssetState({ a }) {
   return <span className="astate muted">в очереди</span>
 }
 
+function QaFlag({ a }) {
+  if (!a?.qa || a.qa.ok !== false) return null
+  const txt = (a.qa.issues || []).join(', ') || (a.qa.text ? 'текст в кадре' : 'брак')
+  return <div className="qa-flag"><IconAlertTriangle size={14} /><span>ИИ-проверка: {txt}</span></div>
+}
+
+function Trim({ sid, dur, value, onCommit, disabled }) {
+  const max = Math.max(0.2, Math.min(3, (dur || 4) / 2 - 0.3))
+  const [v, setV] = useState(value || [0, 0])
+  useEffect(() => { setV(value || [0, 0]) }, [value?.[0], value?.[1]])
+  const commit = () => onCommit(sid, v)
+  return (
+    <div className="trim">
+      <label><span>Начало −{v[0].toFixed(1)} с</span>
+        <input type="range" className="range" min="0" max={max} step="0.1" value={v[0]} disabled={disabled}
+          onChange={(e) => setV([parseFloat(e.target.value), v[1]])} onMouseUp={commit} onTouchEnd={commit} onKeyUp={commit} />
+      </label>
+      <label><span>Конец −{v[1].toFixed(1)} с</span>
+        <input type="range" className="range" min="0" max={max} step="0.1" value={v[1]} disabled={disabled}
+          onChange={(e) => setV([v[0], parseFloat(e.target.value)])} onMouseUp={commit} onTouchEnd={commit} onKeyUp={commit} />
+      </label>
+    </div>
+  )
+}
+
 export default function Project() {
   const { id } = useParams()
   const nav = useNavigate()
@@ -39,9 +65,14 @@ export default function Project() {
   const [draft, setDraft] = useState(null)
   const [dirty, setDirty] = useState(false)
   const [channels, setChannels] = useState(null)
+  const [meta, setMeta] = useState(null)
+  const [music, setMusic] = useState([])
   const [logOpen, setLogOpen] = useState(false)
   const [viewer, setViewer] = useState(null)
   const [confirmDel, setConfirmDel] = useState(false)
+  const [sched, setSched] = useState(null)
+  const [trimOpen, setTrimOpen] = useState({})
+  const [vol, setVol] = useState(null)
   const live = useRef(false)
   const dirtyRef = useRef(false)
   dirtyRef.current = dirty
@@ -53,9 +84,13 @@ export default function Project() {
     if (!dirtyRef.current) setDraft(JSON.parse(JSON.stringify(d.script || {})))
   }
   usePoll(load, () => (live.current ? 2000 : 10000), [id])
-  useEffect(() => { get('/channels').then(setChannels).catch(() => {}) }, [])
+  useEffect(() => {
+    get('/channels').then(setChannels).catch(() => {})
+    get('/meta').then(setMeta).catch(() => {})
+    get('/music').then(setMusic).catch(() => {})
+  }, [])
 
-  if (!p || !draft) return <div className="page"><div className="skel" style={{ height: 60 }} /><div className="skel" style={{ height: 420, marginTop: 16 }} /></div>
+  if (!p || !draft || String(p.id) !== String(id)) return <div className="page"><div className="skel" style={{ height: 60 }} /><div className="skel" style={{ height: 420, marginTop: 16 }} /></div>
 
   const am = assetMap(p)
   const busy = ['running', 'queued'].includes(p.status) || p.running
@@ -64,6 +99,7 @@ export default function Project() {
   const chars = sc.characters || []
   const scenes = sc.scenes || []
   const charName = (cid) => (cid === 'narrator' ? 'Рассказчик' : chars.find((c) => c.id === cid)?.name || '—')
+  const fixedVoices = p.voice_mode === 'fixed' && p.format === 'dialog'
 
   const upd = (fn) => { setDraft((d) => { const n = JSON.parse(JSON.stringify(d)); fn(n); return n }); setDirty(true) }
   const saveScript = async () => {
@@ -77,15 +113,38 @@ export default function Project() {
   const act = (path, body, msg) => async () => {
     try { await post(`/projects/${id}/${path}`, body || {}); msg && toast(msg); await load() } catch (e) { toast(e.message, 'err') }
   }
+  const opt = (body, msg) => post(`/projects/${id}/options`, body).then(() => { msg && toast(msg); load() }).catch((e) => toast(e.message, 'err'))
   const approveScript = async () => {
     if (dirty) await saveScript()
     await act('approve', { what: 'script' }, 'Поехали — генерирую')()
   }
   const remove = async () => { await del(`/projects/${id}`); toast('Ролик удалён'); nav('/') }
+  const translate = async () => {
+    const lang = p.lang === 'ru' ? 'en' : 'ru'
+    try {
+      toast('Перевожу сценарий…')
+      const r = await post(`/projects/${id}/translate`, { lang })
+      setDirty(false)
+      nav(`/p/${r.id}`)
+    } catch (e) { toast(e.message, 'err') }
+  }
+  const toCast = async (cid) => {
+    try { await post(`/projects/${id}/to_cast`, { char_id: cid }); toast('Герой в труппе — выбирай его в новых роликах') } catch (e) { toast(e.message, 'err') }
+  }
+  const move = (i, dir) => upd((d) => { const s = d.scenes; const j = i + dir; if (j < 0 || j >= s.length) return; [s[i], s[j]] = [s[j], s[i]] })
+  const removeScene = (i) => upd((d) => { d.scenes.splice(i, 1) })
+  const addScene = () => upd((d) => {
+    const last = d.scenes[d.scenes.length - 1] || {}
+    d.scenes.push({ id: '', in_shot: last.in_shot || [], shot: '', action: '', camera: 'medium shot', speaker: p.format === 'fact' ? 'narrator' : (last.speaker || ''), line: '', emotion: '' })
+  })
+  const commitTrim = (sid, v) => opt({ trim: { [sid]: v } }, 'Пересобираю — без генерации')
 
   const stageIdx = Math.max(0, STAGES.findIndex(([k]) => k === (p.status === 'done' ? 'done' : p.stage)))
-  const stages = STAGES.filter(([k]) => k !== 'voice' || p.format === 'fact')
+  const stages = STAGES.filter(([k]) => k !== 'voice' || p.format === 'fact' || fixedVoices)
   const cost = p.credits * 0.005 + p.usd
+  const isDraft = p.quality === 'draft'
+  const musicVal = p.music_mode || 'off'
+  const volNow = vol ?? p.music_volume
 
   return (
     <div className="page wide">
@@ -97,6 +156,7 @@ export default function Project() {
         </div>
         <div className="proj-meta">
           <span>{FORMAT_LABEL[p.format]}</span><span>{STYLE_LABEL[p.style]}</span><span>{p.lang === 'ru' ? 'Русский' : 'English'}</span>
+          {isDraft && <span className="pill-amber">Черновик</span>}
           <span>Потрачено {usd(cost)}</span>{p.duration > 0 && <span>{Math.round(p.duration)} с</span>}
         </div>
         {p.status !== 'done' && (
@@ -116,6 +176,7 @@ export default function Project() {
           {busy && <Btn small icon={IconPlayerStop} onClick={act('stop', {}, 'Остановлено')}>Стоп</Btn>}
           {['failed', 'stopped'].includes(p.status) && <Btn small kind="primary" icon={IconRefresh} onClick={act('retry', {}, 'Продолжаю с места остановки')}>Продолжить</Btn>}
           {p.final && <a className="btn ghost sm" href={p.final} download={`kadro_${p.id}.mp4`}><IconDownload size={16} /><span>Скачать</span></a>}
+          {p.status === 'done' && <Btn small icon={IconLanguage} onClick={translate}>{p.lang === 'ru' ? 'Версия на English' : 'Версия на русском'}</Btn>}
           <Btn small kind="ghost danger" icon={IconTrash} onClick={() => setConfirmDel(true)}>Удалить</Btn>
         </div>
         {p.status === 'failed' && p.error && <div className="err-box big"><IconAlertTriangle size={18} /><span>{p.error}</span></div>}
@@ -123,7 +184,7 @@ export default function Project() {
 
       {p.status === 'review' && p.review === 'script' && (
         <div className="review">
-          <div><b>Проверь сценарий</b><div className="hint">Поправь реплики и сцены ниже. Картинки и видео ещё не заказаны — денег не потрачено.</div></div>
+          <div><b>Проверь сценарий</b><div className="hint">Поправь реплики, голоса и сцены ниже. Картинки и видео ещё не заказаны — денег не потрачено.</div></div>
           <div className="review-actions">
             <Btn icon={IconWand} onClick={act('rescript', {}, 'Пишу новый сценарий')}>Переписать</Btn>
             <Btn kind="primary" icon={IconCheck} onClick={approveScript}>Генерировать</Btn>
@@ -134,6 +195,12 @@ export default function Project() {
         <div className="review">
           <div><b>Проверь кадры</b><div className="hint">Не нравится кадр — нажми «Кадр» у сцены. Оживление дороже, поэтому проверяем до него.</div></div>
           <div className="review-actions"><Btn kind="primary" icon={IconPlayerPlay} onClick={act('approve', { what: 'frames' }, 'Оживляю сцены')}>Оживить</Btn></div>
+        </div>
+      )}
+      {isDraft && p.status === 'done' && (
+        <div className="review upgrade">
+          <div><b>Это черновик в 720p</b><div className="hint">Нравится? Переделаю только видео сцен в хорошем качестве — кадры, герои и музыка останутся.</div></div>
+          <div className="review-actions"><Btn kind="primary" icon={IconSparkles} onClick={act('upgrade', {}, 'Делаю хорошее качество')}>В хорошем качестве · ≈ {usd(p.upgrade_usd)}</Btn></div>
         </div>
       )}
 
@@ -152,12 +219,26 @@ export default function Project() {
           {p.final && (
             <div className="subs-bar">
               <div className="subs-head"><span>Субтитры</span><span className="hint">{busy ? 'Пересобираю…' : 'бесплатно, без генерации'}</span></div>
-              <Seg value={p.opts?.sub_mode || 'auto'} onChange={(v) => post(`/projects/${id}/options`, { sub_mode: v }).then(() => { toast(v === 'none' ? 'Убираю субтитры' : 'Меняю субтитры'); load() })}
+              <Seg value={p.opts?.sub_mode || 'auto'} onChange={(v) => opt({ sub_mode: v }, v === 'none' ? 'Убираю субтитры' : 'Меняю субтитры')}
                 options={[['auto', 'Авто'], ['word', 'По слову'], ['phrase', 'Фразами'], ['none', 'Выкл']]} />
+              <div className="subs-head second"><span>Музыка</span><span className="hint">{musicVal === 'ai' && !am['music:bg'] ? 'трек ≈ $0.06' : 'тише под речью'}</span></div>
+              <select className="input small" value={musicVal} onChange={(e) => opt({ music: e.target.value }, e.target.value === 'off' ? 'Убираю музыку' : 'Ставлю музыку')}>
+                <option value="ai">ИИ-трек под настроение</option>
+                {music.map((m) => <option key={m.id} value={`lib:${m.id}`}>{m.name}</option>)}
+                <option value="off">Без музыки</option>
+              </select>
+              {musicVal !== 'off' && (
+                <label className="vol">
+                  <span>Громкость</span><b>{Math.round(volNow / 0.6 * 100)}%</b>
+                  <input type="range" className="range" min="0.02" max="0.6" step="0.02" value={volNow}
+                    onChange={(e) => setVol(parseFloat(e.target.value))}
+                    onMouseUp={() => vol != null && opt({ music_volume: vol }, 'Меняю громкость')} onTouchEnd={() => vol != null && opt({ music_volume: vol }, 'Меняю громкость')} />
+                </label>
+              )}
             </div>
           )}
 
-          <Card title="Публикация" sub={p.final ? 'Подпись и теги ниже' : 'Станет доступна, когда ролик будет готов'}>
+          <Card title="Публикация" sub={p.final ? 'Сейчас или по расписанию' : 'Станет доступна, когда ролик будет готов'}>
             <div className="pub-list">
               {PLAT.map(([k, l, I]) => {
                 const st = p.pubs?.[k]
@@ -176,8 +257,18 @@ export default function Project() {
                 )
               })}
             </div>
+            {(p.schedule || []).map((s) => (
+              <div key={s.id} className="sched-row">
+                <IconCalendarPlus size={16} />
+                <span>{fmtDate(s.at)}, {fmtTime(s.at)}</span>
+                <button className="icon-btn sm" onClick={async () => { await del(`/schedule/${s.id}`); toast('Снято с расписания'); load() }} aria-label="Снять"><IconX size={16} /></button>
+              </div>
+            ))}
             {p.final && channels && PLAT.some(([k]) => channels[k]?.ok) && (
-              <Btn kind="primary" wide icon={IconSend} onClick={() => post(`/projects/${id}/publish`, {}).then(() => { toast('Публикую во все каналы'); load() })}>Опубликовать везде</Btn>
+              <div className="pub-actions">
+                <Btn kind="primary" icon={IconSend} onClick={() => post(`/projects/${id}/publish`, {}).then(() => { toast('Публикую во все каналы'); load() })}>Везде сейчас</Btn>
+                <Btn icon={IconCalendarPlus} onClick={() => setSched({ at: toLocalInput(Date.now() / 1000 + 3600), platforms: PLAT.filter(([k]) => channels[k]?.ok).map(([k]) => k) })}>Запланировать</Btn>
+              </div>
             )}
             <Toggle value={p.publish_auto} onChange={(v) => post(`/projects/${id}/options`, { publish_auto: v }).then(load)} label="Опубликовать автоматически, когда будет готов" />
           </Card>
@@ -187,7 +278,7 @@ export default function Project() {
 
         <div className="proj-right">
           {chars.length > 0 && (
-            <Card title="Герои" sub="Один вид во всех сценах">
+            <Card title="Герои" sub={fixedVoices ? 'Один вид и один голос во всех сценах' : 'Один вид во всех сценах'}>
               <div className="chars">
                 {chars.map((c, i) => {
                   const a = am[`char:${c.id}`]
@@ -198,11 +289,16 @@ export default function Project() {
                       </div>
                       <div className="char-body">
                         <input className="input bare strong" value={c.name} disabled={!editable} onChange={(e) => upd((d) => { d.characters[i].name = e.target.value })} />
-                        <AutoText className="bare small" value={c.look} disabled={!editable} onChange={(e) => upd((d) => { d.characters[i].look = e.target.value })} placeholder="Внешность (англ.)" />
-                        {p.format === 'dialog' && <input className="input bare small" value={c.voice} disabled={!editable} onChange={(e) => upd((d) => { d.characters[i].voice = e.target.value })} placeholder="Голос (англ.)" />}
+                        <AutoText className="bare small" value={c.look} disabled={!editable} onChange={(e) => upd((d) => { d.characters[i].look = e.target.value })} placeholder="Внешность" />
+                        {fixedVoices && meta && (
+                          <VoicePick meta={meta} value={c.voice_id} disabled={!editable} onChange={(v) => upd((d) => { d.characters[i].voice_id = v })} />
+                        )}
                         <div className="row-between">
                           <AssetState a={a} />
-                          {a && editable && <Btn small icon={IconRefresh} title="Переделает и кадры с этим героем" onClick={act('regen', { kind: 'char', key: c.id }, 'Переделываю героя')}>Заново</Btn>}
+                          <span className="row-gap tight">
+                            {a?.url && <Btn small icon={IconUserPlus} onClick={() => toCast(c.id)} title="Сохранить героя для других роликов">В труппу</Btn>}
+                            {a && editable && <Btn small icon={IconRefresh} title="Переделает и кадры с этим героем" onClick={act('regen', { kind: 'char', key: c.id }, 'Переделываю героя')}>Заново</Btn>}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -214,15 +310,16 @@ export default function Project() {
 
           <Card title="Сцены" sub={p.format === 'fact' ? 'Текст рассказчика и картинка' : 'Реплики и что в кадре'}
             right={dirty && <Btn small kind="primary" icon={IconDeviceFloppy} onClick={saveScript}>Сохранить</Btn>}>
-            <Field label="Подпись сверху" hint="Висит весь ролик, как «Тот самый глава семьи». Пусто — без подписи">
+            <Field label="Подпись сверху" hint="Висит весь ролик. Пусто — без подписи. Меняется бесплатно">
               <input className="input" value={sc.top_text || ''} disabled={!editable} onChange={(e) => upd((d) => { d.top_text = e.target.value })} />
             </Field>
             <div className="scenes">
               {scenes.map((s, i) => {
                 const fr = am[`frame:${s.id}`]
                 const cl = am[`clip:${s.id}`]
+                const trim = p.opts?.trim?.[s.id]
                 return (
-                  <div key={s.id} className="scene">
+                  <div key={s.id || `new${i}`} className={`scene ${cl?.qa?.ok === false || fr?.qa?.ok === false ? 'bad' : ''}`}>
                     <div className="scene-media">
                       <div className="scene-n">{i + 1}</div>
                       {cl?.url ? (
@@ -234,6 +331,12 @@ export default function Project() {
                       ) : (
                         <div className="scene-thumb empty">{fr?.status === 'working' ? <IconLoader2 size={20} className="spin" /> : <IconPhoto size={22} stroke={1.4} />}</div>
                       )}
+                      {editable && scenes.length > 1 && (
+                        <div className="scene-move">
+                          <button className="icon-btn sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Выше"><IconChevronUp size={16} /></button>
+                          <button className="icon-btn sm" disabled={i === scenes.length - 1} onClick={() => move(i, 1)} aria-label="Ниже"><IconChevronDown size={16} /></button>
+                        </div>
+                      )}
                     </div>
                     <div className="scene-body">
                       <div className="scene-top">
@@ -243,17 +346,21 @@ export default function Project() {
                             {chars.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                           </select>
                         ) : <span className="scene-who">{charName(s.speaker) || '—'}</span>}
-                        {(fr || cl) && !(fr?.status === 'done' && cl?.status === 'done') && (
-                          <span className="scene-states"><span className="mini">Кадр <AssetState a={fr} /></span><span className="mini">Видео <AssetState a={cl} /></span></span>
-                        )}
+                        <span className="scene-top-r">
+                          {(fr || cl) && !(fr?.status === 'done' && cl?.status === 'done') && (
+                            <span className="scene-states"><span className="mini">Кадр <AssetState a={fr} /></span><span className="mini">Видео <AssetState a={cl} /></span></span>
+                          )}
+                          {editable && scenes.length > 1 && <button className="icon-btn sm danger" onClick={() => removeScene(i)} aria-label="Удалить сцену" title="Удалить сцену"><IconTrash size={16} /></button>}
+                        </span>
                       </div>
                       {(s.speaker || p.format !== 'meme') && (
                         <AutoText className="line" minRows={2} value={s.line} disabled={!editable} placeholder={p.format === 'fact' ? 'Текст рассказчика' : 'Реплика'}
                           onChange={(e) => upd((d) => { d.scenes[i].line = e.target.value })} />
                       )}
-                      <details className="scene-more">
+                      <QaFlag a={cl} /><QaFlag a={fr} />
+                      <details className="scene-more" open={!s.shot}>
                         <summary>Что в кадре <IconChevronDown size={14} /></summary>
-                        <textarea className="input small" rows={4} value={s.shot} disabled={!editable} onChange={(e) => upd((d) => { d.scenes[i].shot = e.target.value })} />
+                        <textarea className="input small" rows={4} value={s.shot} disabled={!editable} placeholder="Опиши, что видно в кадре" onChange={(e) => upd((d) => { d.scenes[i].shot = e.target.value })} />
                         <input className="input small" value={s.action} disabled={!editable} placeholder="Движение" onChange={(e) => upd((d) => { d.scenes[i].action = e.target.value })} />
                         <input className="input small" value={s.camera} disabled={!editable} placeholder="Камера" onChange={(e) => upd((d) => { d.scenes[i].camera = e.target.value })} />
                       </details>
@@ -261,17 +368,20 @@ export default function Project() {
                         <div className="scene-actions">
                           {fr && <Btn small icon={IconPhoto} onClick={act('regen', { kind: 'frame', key: s.id }, `Переделываю кадр ${i + 1}`)}>Кадр</Btn>}
                           {cl && <Btn small icon={IconMovie} onClick={act('regen', { kind: 'clip', key: s.id }, `Переоживляю сцену ${i + 1}`)}>Видео</Btn>}
+                          {cl?.url && p.final && <Btn small icon={IconScissors} onClick={() => setTrimOpen((x) => ({ ...x, [s.id]: !x[s.id] }))}>{trim ? `−${(trim[0] + trim[1]).toFixed(1)} с` : 'Обрезать'}</Btn>}
                           {(fr?.error || cl?.error) && <span className="hint err-text">{(cl?.error || fr?.error).slice(0, 90)}</span>}
                         </div>
                       )}
+                      {trimOpen[s.id] && cl?.url && <Trim sid={s.id} dur={cl.duration} value={trim} onCommit={commitTrim} disabled={!editable} />}
                     </div>
                   </div>
                 )
               })}
             </div>
+            {editable && <button className="add-scene" onClick={addScene}><IconPlus size={18} />Добавить сцену</button>}
             {dirty && (
               <div className="save-bar">
-                <span className="hint">{p.status === 'done' ? 'Переделаются только изменённые сцены' : 'Есть несохранённые правки'}</span>
+                <span className="hint">{p.status === 'done' ? 'Переделаются только изменённые и новые сцены' : 'Есть несохранённые правки'}</span>
                 <div className="row-gap">
                   <Btn small onClick={() => { setDraft(JSON.parse(JSON.stringify(p.script))); setDirty(false) }}>Отмена</Btn>
                   <Btn small kind="primary" icon={IconDeviceFloppy} onClick={saveScript}>Сохранить</Btn>
@@ -295,6 +405,24 @@ export default function Project() {
       <Modal open={confirmDel} onClose={() => setConfirmDel(false)} title="Удалить ролик?">
         <p className="hint">Файлы ролика удалятся с сервера. Уже опубликованное в соцсетях останется.</p>
         <div className="row-gap end"><Btn onClick={() => setConfirmDel(false)}>Отмена</Btn><Btn kind="danger-solid" icon={IconTrash} onClick={remove}>Удалить</Btn></div>
+      </Modal>
+      <Modal open={!!sched} onClose={() => setSched(null)} title="Запланировать публикацию">
+        {sched && (
+          <>
+            <Field label="Когда">
+              <input className="input" type="datetime-local" value={sched.at} onChange={(e) => setSched({ ...sched, at: e.target.value })} />
+            </Field>
+            <Field label="Куда">
+              <Chips multi value={sched.platforms} onChange={(v) => setSched({ ...sched, platforms: v })} options={PLAT.filter(([k]) => channels?.[k]?.ok).map(([k, l]) => [k, l])} />
+            </Field>
+            <div className="row-gap end">
+              <Btn onClick={() => setSched(null)}>Отмена</Btn>
+              <Btn kind="primary" icon={IconCalendarPlus} onClick={async () => {
+                try { await post(`/projects/${id}/schedule`, { at: fromLocalInput(sched.at), platforms: sched.platforms }); toast('Запланировано — видно в «Календаре»'); setSched(null); load() } catch (e) { toast(e.message, 'err') }
+              }}>Запланировать</Btn>
+            </div>
+          </>
+        )}
       </Modal>
     </div>
   )
@@ -323,7 +451,6 @@ function PostCard({ p, reload }) {
         <input className="input" value={tags} onChange={(e) => { setTags(e.target.value); setDirty(true) }} />
       </Field>
       {dirty && <Btn small kind="primary" icon={IconDeviceFloppy} onClick={save}>Сохранить</Btn>}
-
     </Card>
   )
 }

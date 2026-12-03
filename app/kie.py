@@ -62,6 +62,12 @@ async def balance():
 async def create_task(model, inp):
     if is_mock():
         return "mock_" + model.replace("/", "_") + "_" + str(int(time.time() * 1000)) + str(random.randint(100, 999))
+    if model == "suno":
+        d = await _post("/api/v1/generate", inp)
+        tid = d.get("taskId")
+        if not tid:
+            raise KieError(f"Kie Suno не вернул taskId: {d}")
+        return "suno:" + tid
     d = await _post("/api/v1/jobs/createTask", {"model": model, "input": inp})
     tid = d.get("taskId")
     if not tid:
@@ -97,6 +103,8 @@ async def poll(task_id, timeout=1500, on_tick=None):
         return ["mock://" + task_id], 0.0
     t0 = time.time()
     delay = 4
+    if task_id.startswith("suno:"):
+        return await _poll_suno(task_id[5:], timeout, on_tick)
     while True:
         d = await _get("/api/v1/jobs/recordInfo", {"taskId": task_id})
         state = (d or {}).get("state")
@@ -124,6 +132,22 @@ async def poll(task_id, timeout=1500, on_tick=None):
             on_tick(min(0.95, (time.time() - t0) / 180))
         await asyncio.sleep(delay)
         delay = min(delay + 1, 10)
+
+
+async def _poll_suno(tid, timeout, on_tick):
+    t0 = time.time()
+    while True:
+        d = await _get("/api/v1/generate/record-info", {"taskId": tid}) or {}
+        st = (d.get("status") or "").upper()
+        if st in ("SUCCESS", "FIRST_SUCCESS", "TEXT_SUCCESS") or (st == "SUCCESS"):
+            urls = [u for u in _urls(d.get("response") or d, []) if any(x in u.lower() for x in (".mp3", ".wav", ".m4a", "audio"))]
+            if urls and st != "TEXT_SUCCESS":
+                return urls, 0.0
+        if "FAIL" in st or "ERROR" in st:
+            raise TaskFailed(f"Kie Suno: {d.get('errorMessage') or st}")
+        if time.time() - t0 > timeout:
+            raise KieError("Kie Suno: истекло время ожидания")
+        await asyncio.sleep(6)
 
 
 async def download(url, dest: Path):

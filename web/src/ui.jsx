@@ -179,3 +179,48 @@ export function AutoText({ value, className = '', minRows = 1, ...rest }) {
   }, [value])
   return <textarea ref={ref} rows={minRows} className={`input auto ${className}`} value={value || ''} {...rest} />
 }
+
+let _audio = null
+export function VoicePick({ value, onChange, meta, disabled, compact }) {
+  const [playing, setPlaying] = useState(false)
+  const info = meta?.voice_info || {}
+  const play = () => {
+    if (_audio) { _audio.pause(); _audio = null }
+    if (playing) { setPlaying(false); return }
+    const url = (meta?.voice_preview || '').replace('{id}', value)
+    _audio = new Audio(url)
+    _audio.onended = () => setPlaying(false)
+    _audio.onerror = () => setPlaying(false)
+    _audio.play().then(() => setPlaying(true)).catch(() => setPlaying(false))
+  }
+  useEffect(() => () => { if (_audio) { _audio.pause(); _audio = null } }, [])
+  return (
+    <div className={`voice-pick ${compact ? 'compact' : ''}`}>
+      <select className="input small" value={value || ''} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+        <optgroup label="Мужские">{Object.entries(info).filter(([, v]) => v.g === 'm').map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</optgroup>
+        <optgroup label="Женские">{Object.entries(info).filter(([, v]) => v.g === 'f').map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</optgroup>
+        <optgroup label="Нейтральные">{Object.entries(info).filter(([, v]) => v.g === 'n').map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</optgroup>
+      </select>
+      <button type="button" className={`play-btn ${playing ? 'on' : ''}`} onClick={play} title="Послушать" aria-label="Послушать голос">
+        {playing ? <svg viewBox="0 0 24 24" width="16" height="16"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" /></svg>
+          : <svg viewBox="0 0 24 24" width="16" height="16"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>}
+      </button>
+    </div>
+  )
+}
+
+export function fmtDate(ts) {
+  const d = new Date(ts * 1000)
+  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'short' })
+}
+export function fmtTime(ts) {
+  return new Date(ts * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+}
+export function toLocalInput(ts) {
+  const d = new Date(ts * 1000)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+export function fromLocalInput(v) {
+  return Math.floor(new Date(v).getTime() / 1000)
+}

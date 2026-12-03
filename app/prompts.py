@@ -1,11 +1,13 @@
 """Промпты для сценариев, идей и генерации кадров/видео."""
-from .config import LANGS, STYLES
+import json
+
+from .config import LANGS, RUBRICS, STYLES, VOICE_INFO
 
 SCRIPT_SCHEMA = """Return ONLY JSON:
 {
  "title": "short human-readable title of the video in the target language (2-6 words, normal words with spaces, no underscores)",
  "top_text": "persistent caption shown at the top of the whole video, plain text without emoji ('' if not needed)",
- "characters": [{"id":"latin_id","name":"display name","look":"precise visual description in English: species/age/body/clothes/colors/distinctive details","voice":"voice description in English (age, timbre, manner) or ''"}],
+ "characters": [{"id":"latin_id","name":"display name","look":"precise visual description in English: species/age/body/clothes/colors/distinctive details","voice":"voice description in English (age, timbre, manner) or ''","voice_id":"id from the VOICES list that fits this character best (different characters = different voices)"}],
  "setting": "one location description in English, detailed (lighting, props, time of day)",
  "scenes": [{
     "id":"s1",
@@ -19,8 +21,11 @@ SCRIPT_SCHEMA = """Return ONLY JSON:
  }],
  "caption": "post caption for social networks in the target language, 1–2 lines, may end with an emoji",
  "hashtags": ["5-8 tags in target language without #"],
- "audio": "ambient sound / music mood in English"
+ "audio": "ambient sound in English",
+ "music": "background music description for an instrumental track in English: genre, mood, tempo, instruments (e.g. 'playful pizzicato comedy, light, 100 bpm')"
 }"""
+
+VOICES_TXT = "VOICES (id: description): " + "; ".join(f"{k}: {v[2]} ({'male' if v[1]=='m' else 'female' if v[1]=='f' else 'neutral'})" for k, v in VOICE_INFO.items())
 
 FORMAT_RULES = {
     "meme": """FORMAT=meme. One funny, instantly readable visual situation, like viral AI meme reels:
@@ -42,14 +47,20 @@ FORMAT_RULES = {
 }
 
 
-def script_messages(fmt, style, lang, idea, extra=""):
+def script_messages(fmt, style, lang, idea, extra="", rubric=None, cast=None):
     lang_name = LANGS.get(lang, "Russian")
+    if rubric and rubric in RUBRICS:
+        extra += "\n" + RUBRICS[rubric]["rule"]
+    if cast:
+        extra += ("\nUse these EXISTING recurring characters of the channel (keep their id, name, look and voice_id exactly; "
+                  "you may add at most one new character): " + json.dumps(cast, ensure_ascii=False))
     sys = f"""You are a head writer of a viral short-video studio (Reels/TikTok/Shorts, vertical 9:16, 15–40 seconds).
 {FORMAT_RULES[fmt]}
 Visual style of the whole video: {STYLES[style]['label']} — {STYLES[style]['prompt']}.
 Target language for top_text, lines, caption, hashtags: {lang_name}. Everything visual (look, setting, shot, action, camera, audio) must be in English.
 Humour: smart, relatable, observational or absurd; no cringe, no explaining the joke. Avoid real celebrities and copyrighted characters. No hate, no politics.
 {extra}
+{VOICES_TXT}
 {SCRIPT_SCHEMA}"""
     user = f"Idea: {idea}" if idea.strip() else "Come up with your own fresh, very funny idea that is likely to go viral. Do not reuse common internet jokes verbatim."
     return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
@@ -127,3 +138,37 @@ def scene_seconds(fmt, scene, model):
         if need <= d:
             return d
     return 8
+
+
+def qa_frame_messages(img_url, scene, chars):
+    who = "; ".join(f"{c['name']}: {c['look']}" for c in chars)
+    sys = ("QA. You are a strict quality checker of AI-generated frames for a short video. Look at the image and answer ONLY JSON: "
+           '{"ok": true|false, "text": true|false, "issues": ["short issue in Russian"]}. '
+           "Mark ok=false only for real defects: any visible text/letters/captions/watermark, deformed faces or hands, extra limbs, "
+           "characters clearly not matching their description, empty or wrong scene. Minor stylistic differences are fine.")
+    user = [{"type": "text", "text": f"Scene: {scene.get('shot','')}. Characters: {who or 'none'}."},
+            {"type": "image_url", "image_url": {"url": img_url}}]
+    return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
+
+
+def qa_clip_messages(img_url):
+    sys = ("QA. The image shows 3 frames (start, middle, end) of one AI-generated video clip side by side. Answer ONLY JSON: "
+           '{"ok": true|false, "text": true|false, "issues": ["short issue in Russian"]}. '
+           "text=true if ANY burned-in subtitles, captions, letters or words appear in any frame. "
+           "ok=false if text=true or there are severe glitches (melting faces, morphing bodies, extra limbs).")
+    user = [{"type": "text", "text": "Check this clip."}, {"type": "image_url", "image_url": {"url": img_url}}]
+    return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
+
+
+def translate_messages(script, lang):
+    lang_name = LANGS.get(lang, "English")
+    sys = (f"TRANSLATE. Translate this short-video script into {lang_name}. Translate ONLY these fields: title, top_text, caption, "
+           "hashtags, character names, and every scene 'line'. Keep jokes funny and natural for native speakers (adapt wordplay), "
+           "keep lines short (similar length). Keep all ids and all English visual fields unchanged. Return ONLY the full JSON.")
+    return [{"role": "system", "content": sys}, {"role": "user", "content": json.dumps(script, ensure_ascii=False)}]
+
+
+def talk_prompt(style, scene, chars):
+    sp = next((c for c in chars if c["id"] == scene.get("speaker")), {})
+    return (f"{STYLES[style]['label']} style. {sp.get('name','The character')} talks expressively, {scene.get('emotion','')}, "
+            f"natural head and body motion, blinking, {scene.get('action','')}. Keep the exact look of the image. No text on screen.")

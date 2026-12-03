@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { IconMovie, IconPlus, IconRobot, IconBroadcast, IconPalette, IconSettings, IconLogout } from '@tabler/icons-react'
+import { IconMovie, IconPlus, IconRobot, IconBroadcast, IconPalette, IconSettings, IconLogout, IconCalendarEvent, IconUsers } from '@tabler/icons-react'
 import { get, post, put } from './api.js'
 import { ToastHost } from './ui.jsx'
 import Login from './pages/Login.jsx'
@@ -12,13 +12,24 @@ const Autopilot = lazy(() => import('./pages/Autopilot.jsx'))
 const Channels = lazy(() => import('./pages/Channels.jsx'))
 const Brand = lazy(() => import('./pages/Brand.jsx'))
 const Settings = lazy(() => import('./pages/Settings.jsx'))
+const Cast = lazy(() => import('./pages/Cast.jsx'))
+const Calendar = lazy(() => import('./pages/Calendar.jsx'))
 
 const NAV = [
   ['/', 'Ролики', IconMovie],
-  ['/autopilot', 'Автопилот', IconRobot],
+  ['/calendar', 'Календарь', IconCalendarEvent],
   ['/new', 'Создать', IconPlus],
+  ['/cast', 'Труппа', IconUsers],
+  ['/autopilot', 'Автопилот', IconRobot],
+]
+const SIDE = [
+  ['/', 'Ролики', IconMovie],
+  ['/new', 'Создать', IconPlus],
+  ['/calendar', 'Календарь', IconCalendarEvent],
+  ['/cast', 'Труппа', IconUsers],
+  ['/autopilot', 'Автопилот', IconRobot],
   ['/channels', 'Каналы', IconBroadcast],
-  ['/brand', 'Бренд', IconPalette],
+  ['/brand', 'Бренд и музыка', IconPalette],
 ]
 
 function Logo() {
@@ -55,7 +66,7 @@ export default function App() {
         <aside className="side">
           <Logo />
           <nav>
-            {NAV.map(([to, label, Icon]) => (
+            {SIDE.map(([to, label, Icon]) => (
               <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `side-link ${isActive ? 'on' : ''} ${to === '/new' ? 'accent' : ''}`}>
                 <Icon size={20} stroke={1.8} /><span>{label}</span>
               </NavLink>
@@ -87,6 +98,8 @@ export default function App() {
               <Route path="/autopilot" element={<Autopilot />} />
               <Route path="/channels" element={<Channels />} />
               <Route path="/brand" element={<Brand />} />
+              <Route path="/cast" element={<Cast />} />
+              <Route path="/calendar" element={<Calendar />} />
               <Route path="/settings" element={<Settings onLogout={logout} />} />
               <Route path="*" element={<Home />} />
             </Routes>

@@ -61,16 +61,54 @@ FORMATS = {
 
 LANGS = {"ru": "Russian", "en": "English"}
 
-# Голоса ElevenLabs (через Kie) для рассказчика
-VOICES = {
-    "nPczCjzI2devNBz1zQrb": "Brian — глубокий мужской",
-    "zYcjlYFOd3taleS0gkk3": "Edward — бархатный мужской",
-    "TX3LPaxmHKxFdv7VOQHJ": "Liam — молодой мужской",
-    "N2lVS1w4EtoT3dr4eOWO": "Callum — хриплый мужской",
-    "FGY2WhTYpPnrIDTdsKH5": "Laura — женский",
-    "pPdl9cQBQq4p6mRkZy2Z": "Emma — мягкий женский",
-    "TC0Zp7WVFzhA8zpTlRqV": "Aria — уверенный женский",
-    "lcMyyd2HUfFzxdCaC4Ta": "Lucy — живой женский",
+# Голоса ElevenLabs (через Kie): id -> (подпись, пол, описание для сценариста)
+VOICE_INFO = {
+    "nPczCjzI2devNBz1zQrb": ("Brian — глубокий мужской", "m", "deep resonant middle-aged male"),
+    "JBFqnCBsd6RMkjVDRZzb": ("George — тёплый взрослый", "m", "warm mature male, storyteller"),
+    "onwK4e9ZLuTAKqWW03F9": ("Daniel — уверенный диктор", "m", "authoritative male news voice"),
+    "pqHfZKP75CyOUSzRfj6F": ("Bill — пожилой мужской", "m", "old grumpy male, raspy"),
+    "N2lVS1w4EtoT3dr4eOWO": ("Callum — хриплый мужской", "m", "hoarse intense male"),
+    "TX3LPaxmHKxFdv7VOQHJ": ("Liam — молодой мужской", "m", "young energetic male"),
+    "iP95p4xoKVk53GoZ742B": ("Chris — простой парень", "m", "casual friendly young male"),
+    "IKne3meq5aSn9XLyUdCD": ("Charlie — живой мужской", "m", "lively playful male"),
+    "cjVigY5qzO86Huf0OWal": ("Eric — спокойный мужской", "m", "smooth calm male"),
+    "bIHbv24MWmeRgasZH58o": ("Will — дружелюбный парень", "m", "chill relaxed young male"),
+    "zYcjlYFOd3taleS0gkk3": ("Edward — бархатный мужской", "m", "velvet sly male, villain-like"),
+    "SAz9YHcvj6GT2YYXdXww": ("River — нейтральный", "n", "neutral calm androgynous"),
+    "FGY2WhTYpPnrIDTdsKH5": ("Laura — бодрый женский", "f", "upbeat young female"),
+    "pPdl9cQBQq4p6mRkZy2Z": ("Emma — мягкий женский", "f", "soft gentle female"),
+    "TC0Zp7WVFzhA8zpTlRqV": ("Aria — уверенный женский", "f", "confident mature female"),
+    "lcMyyd2HUfFzxdCaC4Ta": ("Lucy — живой женский", "f", "bright lively female"),
+    "XrExE9yKIg1WjnnlVkGX": ("Matilda — тёплый женский", "f", "warm friendly female"),
+    "cgSgspJ2msm6clMCkdW9": ("Jessica — игривый женский", "f", "playful expressive young female"),
+    "XB0fDUnXU5powFXDhCwa": ("Charlotte — загадочный женский", "f", "sultry mysterious female"),
+    "EXAVITQu4vr4xnSDxMaL": ("Sarah — мягкий молодой", "f", "soft young female"),
+}
+VOICES = {k: v[0] for k, v in VOICE_INFO.items()}
+
+# Рубрики: узнаваемые форматы-серии
+RUBRICS = {
+    "talk": {"label": "Если бы … могли говорить", "format": "dialog", "style": "pixar",
+             "note": "Предметы или органы разговаривают",
+             "rule": "Rubric 'If X could talk': objects, organs, animals or abstract things talk to each other like people. "
+                     "top_text MUST be in the form 'Если бы <X> могли разговаривать:' (or English 'If <X> could talk:')."},
+    "organs": {"label": "Органы ночью", "format": "dialog", "style": "pixar", "note": "Мозг, желудок, сердце спорят",
+               "rule": "Rubric 'Organs at night': brain, stomach, heart, liver etc. argue as coworkers inside the body at night. "
+                       "top_text like 'Мозг и желудок в 2 часа ночи'."},
+    "pov": {"label": "POV", "format": "meme", "style": "photo", "note": "POV-мем с подписью",
+            "rule": "Rubric POV: a relatable situation shown from the viewer's perspective. top_text MUST start with 'POV:'."},
+    "pets": {"label": "Животные как люди", "format": "meme", "style": "photo", "note": "Звери в человеческих ситуациях",
+             "rule": "Rubric 'Animals act like humans': a real-looking animal in a very human situation with a straight face. "
+                     "top_text is an ironic caption like 'Тот самый глава семьи'."},
+    "office": {"label": "Офис и начальник", "format": "dialog", "style": "cartoon2d", "note": "Работа, созвоны, дедлайны",
+               "rule": "Rubric 'Office life': boss, employee, coworkers; relatable work humour, deadlines, calls, salaries."},
+    "family": {"label": "Семья", "format": "dialog", "style": "pixar", "note": "Мама, папа, дети, бабушка",
+               "rule": "Rubric 'Family': parents, kids, grandma; warm relatable family humour."},
+    "fact": {"label": "Факт, который вы не знали", "format": "fact", "style": "photo", "note": "Удивительный исторический факт",
+             "rule": "Rubric 'A fact you did not know': one surprising, verified historical fact. top_text starts with 'Факт:' or a short hook."},
+    "whatif": {"label": "Что если бы…", "format": "fact", "style": "pixar", "note": "Альтернативная история",
+               "rule": "Rubric 'What if…': a playful alternative-history scenario; clearly framed as hypothetical, based on real facts. "
+                       "top_text starts with 'Что если бы'."},
 }
 
 DEFAULT_SETTINGS = {
@@ -85,6 +123,15 @@ DEFAULT_SETTINGS = {
     "video_model": "veo3_fast",
     "resolution": "1080p",
     "narrator_voice": "nPczCjzI2devNBz1zQrb",
+    "dialog_voices": "fixed",
+    "talk_resolution": "720p",
+    "auto_qa": "1",
+    "default_quality": "final",
+    "music_default": "ai",
+    "music_volume": "0.14",
+    "queue_paused": "0",
+    "autopilot_rubrics": "",
+    "autopilot_cast": "1",
     "mock": "0",
     # бренд
     "brand_name": "",

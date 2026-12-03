@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { IconUpload, IconSparkles, IconEye, IconDeviceFloppy, IconPhoto, IconCheck, IconX } from '@tabler/icons-react'
-import { api, get, post, put } from '../api.js'
+import { IconUpload, IconSparkles, IconEye, IconDeviceFloppy, IconPhoto, IconCheck, IconX, IconMusic, IconTrash } from '@tabler/icons-react'
+import { api, del, get, post, put } from '../api.js'
 import { Btn, Card, Field, Seg, useToast } from '../ui.jsx'
 
 export default function Brand() {
@@ -11,7 +11,25 @@ export default function Brand() {
   const [hint, setHint] = useState('')
   const [preview, setPreview] = useState('')
   const fileRef = useRef()
-  useEffect(() => { get('/settings').then(setS) }, [])
+  const musicRef = useRef()
+  const [tracks, setTracks] = useState([])
+  const [upl, setUpl] = useState(false)
+  const loadTracks = () => get('/music').then(setTracks).catch(() => {})
+  useEffect(() => { get('/settings').then(setS); loadTracks() }, [])
+  const uploadTrack = async (e) => {
+    const files = [...(e.target.files || [])]
+    if (!files.length) return
+    setUpl(true)
+    for (const f of files) {
+      const fd = new FormData()
+      fd.append('file', f)
+      try { await api('/music', { method: 'POST', body: fd }) } catch (x) { toast(x.message, 'err') }
+    }
+    setUpl(false)
+    e.target.value = ''
+    toast('Музыка загружена')
+    loadTracks()
+  }
   if (!s) return <div className="page narrow"><div className="skel" style={{ height: 300 }} /></div>
   const set = (k) => (v) => { setS((x) => ({ ...x, [k]: v })); setDirty(true) }
 
@@ -41,7 +59,7 @@ export default function Brand() {
 
   return (
     <div className="page narrow">
-      <div className="page-head"><div><h1>Бренд</h1><div className="hint">Логотип, водяной знак и вид субтитров на всех роликах</div></div></div>
+      <div className="page-head"><div><h1>Бренд и музыка</h1><div className="hint">Логотип, водяной знак и вид субтитров на всех роликах</div></div></div>
 
       <Card title="Канал">
         <Field label="Название" hint="Используется при генерации логотипа">
@@ -91,6 +109,25 @@ export default function Brand() {
           <Btn icon={IconEye} onClick={doPreview}>Показать пример</Btn>
         </div>
         {preview && <div className="preview"><img src={preview} alt="" /></div>}
+      </Card>
+
+      <Card title="Музыкальная библиотека" sub="Свои треки для роликов: выбираешь при создании или в готовом ролике"
+        right={<Btn small icon={IconUpload} busy={upl} onClick={() => musicRef.current.click()}>Загрузить</Btn>}>
+        <input ref={musicRef} type="file" accept="audio/*" multiple hidden onChange={uploadTrack} />
+        {tracks.length === 0 ? <div className="hint">Пока пусто. Без своих треков ИИ сам подбирает музыку под ролик</div> : (
+          <div className="tracks">
+            {tracks.map((t) => (
+              <div key={t.id} className="track">
+                <span className="track-ico"><IconMusic size={18} /></span>
+                <div className="track-body">
+                  <b>{t.name}</b>
+                  <audio src={t.url} controls preload="none" />
+                </div>
+                <button className="icon-btn sm danger" onClick={async () => { await del(`/music/${t.id}`); loadTracks() }} aria-label="Удалить трек"><IconTrash size={16} /></button>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
     </div>
   )

@@ -10,7 +10,7 @@ import traceback
 from pathlib import Path
 
 from . import db, kie, llm, prompts, render
-from .config import MEDIA_DIR, STYLES, VOICES
+from .config import MEDIA_DIR, STYLES, VOICE_INFO, VOICES
 
 PROJECT_SLOTS = asyncio.Semaphore(2)
 KIE_SLOTS = asyncio.Semaphore(4)
@@ -136,7 +136,10 @@ async def _kie_asset(p, kind, key, model, inp, ext, prompt_sig):
                     db.log(pid, f"{_kind_ru(kind)} {key}: задача отправлена")
                 urls, credits = await kie.poll(tid, timeout=1800 if kind == "clip" else 600)
                 await kie.download(urls[0], dest)
-                db.update_asset(a["id"], status="done", path=str(dest), credits=a["credits"] + credits, error="")
+                meta = (db.asset(pid, kind, key) or {}).get("meta") or {}
+                if ext in (".mp4", ".mp3"):
+                    meta["duration"] = round(render.duration(dest), 2)
+                db.update_asset(a["id"], status="done", path=str(dest), credits=a["credits"] + credits, error="", meta=meta)
                 db.add_spend(pid, "kie", f"{kind}:{key}", credits=credits)
                 return str(dest)
             except Exception as e:
@@ -163,30 +166,161 @@ def _sig(*parts):
 
 
 def _kind_ru(kind):
-    return {"char": "Персонаж", "frame": "Кадр", "clip": "Сцена", "voice": "Озвучка"}.get(kind, kind)
+    return {"char": "Персонаж", "frame": "Кадр", "clip": "Сцена", "voice": "Озвучка", "music": "Музыка"}.get(kind, kind)
 
 
 def _image_input(p, prompt, refs, aspect):
     model = p["image_model"] or "nano-banana-pro"
     inp = {"prompt": prompt, "image_input": refs[:8], "aspect_ratio": aspect, "output_format": "png"}
-    if model == "nano-banana-pro":
-        inp["resolution"] = "2K"
-    else:
-        inp["resolution"] = "1K"
+    inp["resolution"] = "2K" if model == "nano-banana-pro" else "1K"
     return model, inp
 
 
+def quality(p):
+    return p["opts"].get("quality") or "final"
+
+
+def video_model(p):
+    return "veo3_lite" if quality(p) == "draft" else (p["video_model"] or "veo3_fast")
+
+
 def _video_input(p, prompt, frame_url, seconds):
-    m = p["video_model"] or "veo3_fast"
+    m = video_model(p)
+    res = "720p" if quality(p) == "draft" else (db.get_setting("resolution") or "1080p")
     if m == "kling3":
         return "kling-3.0/video", {"prompt": prompt, "image_urls": [frame_url], "duration": str(seconds),
                                    "aspect_ratio": "9:16", "mode": "std", "sound": True, "multi_shots": False}
     return "veo-3-1", {"prompt": prompt, "model": m, "generation_type": "FIRST_AND_LAST_FRAMES_2_VIDEO",
-                       "image_urls": [frame_url], "aspect_ratio": "9:16",
-                       "resolution": db.get_setting("resolution") or "1080p", "duration": seconds}
+                       "image_urls": [frame_url], "aspect_ratio": "9:16", "resolution": res, "duration": seconds}
+
+
+def _talk_input(p, prompt, frame_url, audio_url):
+    res = "480p" if quality(p) == "draft" else (db.get_setting("talk_resolution") or "720p")
+    return "infinitalk/from-audio", {"image_url": frame_url, "audio_url": audio_url, "prompt": prompt, "resolution": res}
+
+
+def _tts_input(text, voice):
+    return "elevenlabs/text-to-speech-multilingual-v2", {
+        "text": text, "voice": voice, "stability": 0.45, "similarity_boost": 0.8, "style": 0.3, "speed": 1.04}
+
+
+def voice_mode(p):
+    if p["format"] != "dialog":
+        return "veo"
+    return p["opts"].get("voices") or db.get_setting("dialog_voices") or "fixed"
+
+
+def default_voice(i, look=""):
+    lk = (look or "").lower()
+    fem = any(w in lk for w in ("woman", "girl", "female", "lady", "grandma", "mother", "queen", "she "))
+    pool = [k for k, v in VOICE_INFO.items() if v[1] == ("f" if fem else "m")]
+    return pool[i % len(pool)]
+
+
+# ---------- ИИ-проверка ----------
+async def _qa(p, kind, key, path, msgs_fn):
+    """Проверка кадра/клипа зрением ИИ. Результат кешируется по файлу — повторно не платим."""
+    if db.get_setting("auto_qa") != "1":
+        return {"ok": True}
+    a = db.asset(p["id"], kind, key)
+    meta = a["meta"]
+    if meta.get("qa_path") == Path(path).name:
+        return meta.get("qa") or {"ok": True}
+    try:
+        if kind == "clip":
+            sheet = pdir(p) / f"qa_{key}.jpg"
+            dur = render.duration(path) or 4
+            shots = []
+            for j, f in enumerate((0.15, 0.5, 0.85)):
+                sp = pdir(p) / f"qa_{key}_{j}.jpg"
+                render.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{dur * f:.2f}", "-i", str(path), "-frames:v", "1",
+                            "-vf", "scale=360:-2", str(sp)])
+                shots.append(sp)
+            render.run(["ffmpeg", "-y", "-v", "error", *sum([["-i", str(x)] for x in shots], []),
+                        "-filter_complex", "hstack=inputs=3", str(sheet)])
+            for x in shots:
+                x.unlink(missing_ok=True)
+            url = public_url(p, sheet)
+            msgs = prompts.qa_clip_messages(url)
+        else:
+            msgs = msgs_fn(public_url(p, path))
+        res = await llm.chat(msgs, p["id"], "qa", json_mode=True)
+        res = {"ok": bool(res.get("ok", True)), "text": bool(res.get("text")), "issues": [str(x) for x in (res.get("issues") or [])][:3]}
+    except Exception as e:
+        res = {"ok": True, "skipped": str(e)[:120]}
+    meta = db.asset(p["id"], kind, key)["meta"]
+    meta["qa"] = res
+    meta["qa_path"] = Path(path).name
+    db.update_asset(a["id"], meta=meta)
+    return res
+
+
+async def _with_qa(p, kind, key, make, msgs_fn=None):
+    """Сгенерировать, проверить; при браке — переделать один раз автоматически."""
+    path = await make()
+    res = await _qa(p, kind, key, path, msgs_fn)
+    if res.get("ok", True):
+        return path
+    a = db.asset(p["id"], kind, key)
+    meta = a["meta"]
+    issues = ", ".join(res.get("issues") or []) or ("текст в кадре" if res.get("text") else "брак")
+    if meta.get("qa_regen"):
+        db.log(p["id"], f"{_kind_ru(kind)} {key}: ИИ снова видит проблему ({issues}) — проверь вручную", "warn")
+        return path
+    db.log(p["id"], f"{_kind_ru(kind)} {key}: ИИ-проверка нашла брак ({issues}) — переделываю", "warn")
+    meta["qa_regen"] = 1
+    db.update_asset(a["id"], status="pending", task_id="", attempts=0, meta=meta)
+    path = await make()
+    await _qa(p, kind, key, path, msgs_fn)
+    return path
 
 
 # ---------- этапы ----------
+def _cast_payload(ids):
+    out = []
+    for cid in ids or []:
+        c = db.q1("SELECT * FROM cast_members WHERE id=?", (cid,))
+        if c:
+            out.append({"id": f"cast{c['id']}", "name": c["name"], "look": c["look"], "voice": c["voice"], "voice_id": c["voice_id"]})
+    return out
+
+
+def _apply_cast(p, sc):
+    """Герои из труппы: внешность, голос и готовая картинка — без новой генерации."""
+    for cid in p["opts"].get("cast") or []:
+        c = db.q1("SELECT * FROM cast_members WHERE id=?", (cid,))
+        if not c:
+            continue
+        key = f"cast{c['id']}"
+        ch = next((x for x in sc["characters"] if x["id"] == key), None)
+        if not ch:
+            continue
+        ch.update({"name": c["name"], "look": c["look"], "voice": c["voice"], "voice_id": c["voice_id"] or ch.get("voice_id", "")})
+        src = MEDIA_DIR / c["image"].split("/media/", 1)[1] if c["image"] and "/media/" in c["image"] else None
+        if src and src.exists():
+            a = db.ensure_asset(p["id"], "char", key)
+            if a["status"] != "done":
+                dst = pdir(p) / f"char_{key}_{int(time.time())}.png"
+                shutil.copy(src, dst)
+                db.update_asset(a["id"], status="done", path=str(dst), prompt=_sig(p["style"], c["look"]))
+        db.ex("UPDATE cast_members SET uses=uses+1 WHERE id=?", (cid,))
+    return sc
+
+
+async def _write_script(p):
+    extra = "Light swearing is allowed if it makes the punchline land." if p["opts"].get("mat") else "No swearing."
+    msgs = prompts.script_messages(p["format"], p["style"], p["lang"], p["idea"] or "", extra,
+                                   p["opts"].get("rubric"), _cast_payload(p["opts"].get("cast")))
+    try:
+        sc = await llm.chat(msgs, p["id"], "script")
+    except Exception as e:
+        db.log(p["id"], f"Сценарий: {str(e)[:150]} — пробую ещё раз", "warn")
+        await asyncio.sleep(3)
+        sc = await llm.chat(msgs, p["id"], "script")
+    sc = _clean_script(sc, p["format"])
+    return _apply_cast(p, sc)
+
+
 async def _pipeline(pid):
     p = db.project(pid)
 
@@ -194,16 +328,9 @@ async def _pipeline(pid):
     _set_progress(pid, "script", 0.2)
     if not p["script"].get("scenes"):
         db.log(pid, "Пишу сценарий")
-        extra = "Light swearing is allowed if it makes the punchline land." if p["opts"].get("mat") else "No swearing."
-        try:
-            sc = await llm.chat(prompts.script_messages(p["format"], p["style"], p["lang"], p["idea"] or "", extra), pid, "script")
-        except Exception as e:
-            db.log(pid, f"Сценарий: {str(e)[:150]} — пробую ещё раз", "warn")
-            await asyncio.sleep(3)
-            sc = await llm.chat(prompts.script_messages(p["format"], p["style"], p["lang"], p["idea"] or "", extra), pid, "script")
-        sc = _clean_script(sc, p["format"])
+        sc = await _write_script(p)
         db.update_project(pid, script=sc, title=nice_title(sc.get("title"), sc, p["idea"]))
-        db.log(pid, f"Сценарий готов: {sc.get('title','')}")
+        db.log(pid, f"Сценарий готов: {nice_title(sc.get('title'), sc, p['idea'])}")
         p = db.project(pid)
     if p["review_script"] and not p["opts"].get("ok_script"):
         db.update_project(pid, status="review", review="script", progress=5)
@@ -214,37 +341,45 @@ async def _pipeline(pid):
     style = p["style"]
     chars = sc.get("characters", [])
     scenes = sc.get("scenes", [])
+    fmt = p["format"]
+    vmode = voice_mode(p)
 
-    # 2. Персонажи (листы для единого вида во всех сценах)
+    # 2. Персонажи
     _set_progress(pid, "characters", 0)
     char_refs = {}
-    need_chars = [c for c in chars if p["format"] != "meme" or len(scenes) > 1]
-    if need_chars:
-        async def one_char(c):
-            path = await _kie_asset(p, "char", c["id"], *_image_input(p, prompts.character_prompt(style, c), [], "1:1"),
+    need_chars = [c for c in chars if fmt != "meme" or len(scenes) > 1]
+
+    async def one_char(c):
+        async def make():
+            return await _kie_asset(p, "char", c["id"], *_image_input(p, prompts.character_prompt(style, c), [], "1:1"),
                                     ".png", _sig(style, c.get("look")))
-            char_refs[c["id"]] = public_url(p, path)
+        path = await make()
+        char_refs[c["id"]] = public_url(p, path)
+    if need_chars:
         await asyncio.gather(*[one_char(c) for c in need_chars])
     _set_progress(pid, "characters", 1)
 
-    # 3. Кадры: первая сцена задаёт локацию, остальные параллельно с ней как ориентиром
+    # 3. Кадры (+ ИИ-проверка до дорогого оживления)
     frames = {}
 
-    async def one_frame(i, s, env):
+    async def one_frame(s, env):
         refs = [char_refs[c] for c in s.get("in_shot", []) if c in char_refs]
-        sig_refs = "|".join(r.rsplit("/", 1)[-1] for r in refs)  # локация-ориентир в подпись не входит: не каскадим
+        sig_refs = "|".join(r.rsplit("/", 1)[-1] for r in refs)
         if env:
             refs.append(env)
         pr = prompts.frame_prompt(style, sc, s, bool(env))
         sig = _sig(style, sc.get("setting"), s.get("shot"), s.get("camera"), s.get("in_shot"), s.get("speaker"), s.get("emotion"), sig_refs)
-        path = await _kie_asset(p, "frame", s["id"], *_image_input(p, pr, refs, "9:16"), ".png", sig)
-        frames[s["id"]] = path
+        in_shot = [c for c in chars if c["id"] in s.get("in_shot", [])]
+
+        async def make():
+            return await _kie_asset(p, "frame", s["id"], *_image_input(p, pr, refs, "9:16"), ".png", sig)
+        frames[s["id"]] = await _with_qa(p, "frame", s["id"], make, lambda url: prompts.qa_frame_messages(url, s, in_shot))
         _set_progress(pid, "frames", len(frames) / max(1, len(scenes)))
 
     if scenes:
-        await one_frame(0, scenes[0], None)
+        await one_frame(scenes[0], None)
         env = public_url(p, frames[scenes[0]["id"]])
-        await asyncio.gather(*[one_frame(i, s, env) for i, s in enumerate(scenes[1:], 1)])
+        await asyncio.gather(*[one_frame(s, env) for s in scenes[1:]])
 
     p = db.project(pid)
     if p["review_frames"] and not p["opts"].get("ok_frames"):
@@ -252,45 +387,66 @@ async def _pipeline(pid):
         db.log(pid, "Кадры готовы — жду проверки перед оживлением")
         return
 
-    # 4. Озвучка рассказчика (факты)
+    # 4. Озвучка: рассказчик (факты) или постоянные голоса героев (диалоги)
     voices = {}
-    if p["format"] == "fact":
-        _set_progress(pid, "voice", 0)
-        voice = p["opts"].get("voice") or db.get_setting("narrator_voice")
+    _set_progress(pid, "voice", 0)
 
-        async def one_voice(s):
-            txt = (s.get("line") or "").strip()
-            if not txt:
-                return
-            inp = {"text": txt, "voice": voice, "stability": 0.45, "similarity_boost": 0.8, "style": 0.25, "speed": 1.03}
-            voices[s["id"]] = await _kie_asset(p, "voice", s["id"], "elevenlabs/text-to-speech-multilingual-v2", inp, ".mp3", _sig(voice, txt))
-        await asyncio.gather(*[one_voice(s) for s in scenes])
+    async def one_voice(s, voice):
+        txt = (s.get("line") or "").strip()
+        if not txt or not voice:
+            return
+        voices[s["id"]] = await _kie_asset(p, "voice", s["id"], *_tts_input(txt, voice), ".mp3", _sig(voice, txt))
 
-    # 5. Оживление
+    if fmt == "fact":
+        nv = p["opts"].get("voice") or db.get_setting("narrator_voice")
+        await asyncio.gather(*[one_voice(s, nv) for s in scenes])
+    elif vmode == "fixed":
+        vid = {c["id"]: (c.get("voice_id") or default_voice(i, c.get("look"))) for i, c in enumerate(chars)}
+        await asyncio.gather(*[one_voice(s, vid.get(s.get("speaker"))) for s in scenes if s.get("speaker") in vid])
+
+    # 5. Оживление + музыка параллельно
     _set_progress(pid, "animate", 0)
     clips = {}
 
     async def one_clip(s):
-        secs = prompts.scene_seconds(p["format"], s, p["video_model"])
-        pr = prompts.video_prompt(p["format"], style, sc, s, p["lang"])
         url = public_url(p, frames[s["id"]])
         frame_sig = Path(frames[s["id"]]).name
-        spk = next((c for c in sc.get("characters", []) if c["id"] == s.get("speaker")), {})
-        clips[s["id"]] = await _kie_asset(p, "clip", s["id"], *_video_input(p, pr, url, secs), ".mp4",
-                                          _sig(p["video_model"], secs, frame_sig, s.get("line"), s.get("shot"), s.get("action"),
-                                               s.get("camera"), s.get("speaker"), s.get("emotion"), spk.get("voice"), spk.get("look")))
+        spk = next((c for c in chars if c["id"] == s.get("speaker")), {})
+        talk = fmt == "dialog" and vmode == "fixed" and s["id"] in voices
+        if talk:
+            pr = prompts.talk_prompt(style, s, chars)
+            sig = _sig("talk", quality(p), frame_sig, Path(voices[s["id"]]).name, s.get("action"), s.get("emotion"))
+            inp = _talk_input(p, pr, url, public_url(p, voices[s["id"]]))
+        else:
+            secs = prompts.scene_seconds(fmt, s, video_model(p))
+            pr = prompts.video_prompt(fmt, style, sc, s, p["lang"])
+            # в режиме постоянных голосов немые сцены — без речи
+            if fmt == "dialog" and vmode == "fixed":
+                s2 = dict(s, line="", speaker="")
+                pr = prompts.video_prompt("meme", style, sc, s2, p["lang"])
+            sig = _sig(video_model(p), quality(p), secs, frame_sig, s.get("line"), s.get("shot"), s.get("action"),
+                       s.get("camera"), s.get("speaker"), s.get("emotion"), spk.get("voice"), spk.get("look"), vmode)
+            inp = _video_input(p, pr, url, secs)
+
+        async def make():
+            return await _kie_asset(p, "clip", s["id"], *inp, ".mp4", sig)
+        clips[s["id"]] = await _with_qa(p, "clip", s["id"], make)
         _set_progress(pid, "animate", len(clips) / max(1, len(scenes)))
 
+    music_task = asyncio.create_task(_music(p, sc))
     await asyncio.gather(*[one_clip(s) for s in scenes])
+    music = await music_task
 
     # 6. Склейка (только если что-то изменилось)
     p = db.project(pid)
+    o = p["opts"]
     sig = "|".join(Path(clips[s["id"]]).name for s in scenes) + "|" + "|".join(Path(v).name for v in voices.values())
-    sig += "|" + _brand_sig() + "|" + str(p["opts"].get("sub_mode", "")) + "|" + sc.get("top_text", "")
-    if not (p["final"] and Path(p["final"]).exists() and p["opts"].get("render_sig") == sig):
+    sig += "|" + _brand_sig() + "|" + str(o.get("sub_mode", "")) + "|" + sc.get("top_text", "")
+    sig += "|" + json.dumps([music and Path(music).name, music_volume(p), o.get("trim", {})], default=str)
+    if not (p["final"] and Path(p["final"]).exists() and o.get("render_sig") == sig):
         _set_progress(pid, "render", 0.1)
         db.log(pid, "Склеиваю ролик")
-        final, dur, cov = await asyncio.to_thread(_render, p, sc, clips, voices)
+        final, dur, cov = await asyncio.to_thread(_render, p, sc, clips, voices, music)
         opts = db.project(pid)["opts"]
         opts["render_sig"] = sig
         db.update_project(pid, final=final, duration=dur, cover=cov, opts=opts)
@@ -300,9 +456,42 @@ async def _pipeline(pid):
 
     # 7. Публикация
     p = db.project(pid)
-    if p["publish_auto"]:
+    if p["publish_auto"] and not p["opts"].get("published_auto"):
         from . import publish
+        opts = p["opts"]
+        opts["published_auto"] = True
+        db.update_project(pid, opts=opts)
         await publish.publish_all(pid)
+
+
+# ---------- музыка ----------
+def music_mode(p):
+    return p["opts"].get("music") or db.get_setting("music_default") or "off"
+
+
+def music_volume(p):
+    try:
+        return float(p["opts"].get("music_volume") or db.get_setting("music_volume") or 0.14)
+    except Exception:
+        return 0.14
+
+
+async def _music(p, sc):
+    mode = music_mode(p)
+    if mode == "off":
+        return None
+    if mode.startswith("lib:"):
+        r = db.q1("SELECT path FROM music WHERE id=?", (int(mode[4:]),))
+        return r["path"] if r and Path(r["path"]).exists() else None
+    prompt = (sc.get("music") or sc.get("audio") or "light playful comedy background music").strip()[:380]
+    base = (db.get_setting("public_url") or os.environ.get("KADRO_PUBLIC_URL", "")).rstrip("/")
+    inp = {"prompt": prompt + ", instrumental, no vocals, loopable background", "customMode": False, "instrumental": True,
+           "model": "V4_5", "callBackUrl": f"{base}/api/hook"}
+    try:
+        return await _kie_asset(p, "music", "bg", "suno", inp, ".mp3", _sig(prompt))
+    except Exception as e:
+        db.log(p["id"], f"Музыка не получилась ({str(e)[:100]}) — ролик будет без неё", "warn")
+        return None
 
 
 def _brand_sig():
@@ -310,7 +499,7 @@ def _brand_sig():
     return f"{s['brand_handle']}|{s['brand_logo']}|{s['watermark_pos']}|{s['watermark_opacity']}|{s['sub_mode']}"
 
 
-_EMOJI = __import__("re").compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\uFE0F\u200D]+")
+_EMOJI = __import__("re").compile("[\U0001F000-\U0001FAFF☀-➿⌀-⏿️‍]+")
 
 
 def _no_emoji(t):
@@ -333,20 +522,44 @@ def nice_title(title, sc=None, idea=""):
 
 
 def _clean_script(sc, fmt):
+    """Нормализация сценария. id сцен сохраняются — перестановка и удаление не ломают готовые кадры."""
+    import re
     sc = sc if isinstance(sc, dict) else {}
     chars = []
+    seen_c = set()
     for i, c in enumerate(sc.get("characters") or []):
         cid = "".join(ch for ch in str(c.get("id") or f"c{i+1}").lower() if ch.isalnum() or ch == "_") or f"c{i+1}"
-        chars.append({"id": cid, "name": str(c.get("name") or cid), "look": str(c.get("look") or ""), "voice": str(c.get("voice") or "")})
+        while cid in seen_c:
+            cid += "x"
+        seen_c.add(cid)
+        vid = str(c.get("voice_id") or "")
+        if vid not in VOICE_INFO:
+            vid = default_voice(i, c.get("look"))
+        chars.append({"id": cid, "name": str(c.get("name") or cid), "look": str(c.get("look") or ""),
+                      "voice": str(c.get("voice") or ""), "voice_id": vid})
     ids = {c["id"] for c in chars}
+    raw = sc.get("scenes") or []
+    used = set()
+    for s in raw:
+        sid = str(s.get("id") or "")
+        if re.fullmatch(r"s\d+", sid) and sid not in used:
+            used.add(sid)
+    nxt = 1
     scenes = []
-    for i, s in enumerate(sc.get("scenes") or []):
+    seen = set()
+    for s in raw[:10]:
+        sid = str(s.get("id") or "")
+        if not re.fullmatch(r"s\d+", sid) or sid in seen:
+            while f"s{nxt}" in used or f"s{nxt}" in seen:
+                nxt += 1
+            sid = f"s{nxt}"
+        seen.add(sid)
         sp = str(s.get("speaker") or "")
         in_shot = [x for x in (s.get("in_shot") or []) if x in ids]
         if sp in ids and sp not in in_shot:
             in_shot.append(sp)
         scenes.append({
-            "id": f"s{i+1}", "in_shot": in_shot, "shot": str(s.get("shot") or ""), "action": str(s.get("action") or ""),
+            "id": sid, "in_shot": in_shot, "shot": str(s.get("shot") or ""), "action": str(s.get("action") or ""),
             "camera": str(s.get("camera") or ""), "speaker": sp if (sp in ids or sp == "narrator") else "",
             "line": str(s.get("line") or ""), "emotion": str(s.get("emotion") or ""),
         })
@@ -355,18 +568,20 @@ def _clean_script(sc, fmt):
             s["speaker"] = "narrator" if s["line"] else ""
     return {
         "title": str(sc.get("title") or ""), "top_text": _no_emoji(str(sc.get("top_text") or "")), "characters": chars,
-        "setting": str(sc.get("setting") or ""), "scenes": scenes[:8], "caption": str(sc.get("caption") or ""),
+        "setting": str(sc.get("setting") or ""), "scenes": scenes, "caption": str(sc.get("caption") or ""),
         "hashtags": [str(h).lstrip("#") for h in (sc.get("hashtags") or [])][:10], "audio": str(sc.get("audio") or ""),
+        "music": str(sc.get("music") or ""),
     }
 
 
-def _render(p, sc, clips, voices):
+def _render(p, sc, clips, voices, music=None):
     d = pdir(p)
     work = d / "render"
     if work.exists():
         shutil.rmtree(work)
     work.mkdir()
     fmt = p["format"]
+    trim = p["opts"].get("trim") or {}
     chars = [c["id"] for c in sc.get("characters", [])]
     parts, nar_parts, events = [], [], []
     t = 0.0
@@ -376,6 +591,8 @@ def _render(p, sc, clips, voices):
         part = work / f"p{i:02d}.mp4"
         line = (s.get("line") or "").strip()
         spk = chars.index(s["speaker"]) if s.get("speaker") in chars else 0
+        tr = trim.get(s["id"]) or [0, 0]
+        cut_a, cut_b = max(0.0, float(tr[0] or 0)), max(0.0, float(tr[1] or 0))
         if fmt == "fact":
             nar = voices.get(s["id"])
             if nar:
@@ -383,7 +600,8 @@ def _render(p, sc, clips, voices):
                 L = max(2.6, span[1] + 0.45)
             else:
                 span, L = None, min(cd, 4.0)
-            L = render.normalize(clip, part, 0, min(cd, L), target=L)
+            st = min(cut_a, max(0.0, cd - 1.0))
+            L = render.normalize(clip, part, st, min(cd, st + L), target=L)
             nar_parts.append((nar, L))
             if nar and line:
                 for w, a, b in render.word_times(line, nar, span, p["lang"]):
@@ -397,10 +615,13 @@ def _render(p, sc, clips, voices):
                     en = min(cd, st + 1.4)
             else:
                 st, en = 0.0, cd
+            st = min(st + cut_a, en - 0.6)
+            en = max(st + 0.6, en - cut_b)
             L = render.normalize(clip, part, st, en)
             if line and span:
                 for w, a, b in render.word_times(line, clip, span, p["lang"]):
-                    events.append((w, t + a - st, t + b - st, spk))
+                    if t + b - st > t and a - st < L:
+                        events.append((w, t + max(0, a - st), t + min(L, b - st), spk))
         parts.append(part)
         t += L
     base = work / "base.mp4"
@@ -421,7 +642,7 @@ def _render(p, sc, clips, voices):
     logo_path = (MEDIA_DIR / logo.split("/media/", 1)[1]) if logo and "/media/" in logo else None
     final = d / f"final_{int(time.time())}.mp4"
     render.finalize(base, ass, final, logo_path, s.get("watermark_pos", "bottom"), float(s.get("watermark_opacity") or 0.55),
-                    narration=nar, bed_volume=0.28 if nar else 1.0)
+                    narration=nar, bed_volume=0.28 if nar else 1.0, music=music, music_volume=music_volume(p))
     cov = d / f"cover_{int(time.time())}.jpg"
     first = sc["scenes"][0]["id"] if sc.get("scenes") else None
     fr = db.asset(p["id"], "frame", first) if first else None
@@ -452,12 +673,13 @@ def regenerate(pid, kind, key, prompt_extra=None):
     a = db.asset(pid, kind, key)
     if a:
         meta = a["meta"]
-        meta.pop("locked", None)
+        for k in ("locked", "qa", "qa_path", "qa_regen"):
+            meta.pop(k, None)
         db.update_asset(a["id"], status="pending", task_id="", path="", attempts=0, error="", meta=meta, prompt="")
     if kind == "frame":
         c = db.asset(pid, "clip", key)
         if c:
-            db.update_asset(c["id"], prompt="")  # клип пересоздастся от нового кадра (сигнатура кадра изменится)
+            db.update_asset(c["id"], prompt="")
     p = db.project(pid)
     if p["status"] != "running":
         kick(pid)
@@ -478,6 +700,74 @@ def stop(pid):
 def resume_all():
     for r in db.q("SELECT id FROM projects WHERE status IN ('queued','running')"):
         kick(r["id"])
+
+
+def upgrade(pid):
+    """Черновик -> финальное качество: переделываются только видео сцен, кадры и герои остаются."""
+    p = db.project(pid)
+    opts = p["opts"]
+    opts["quality"] = "final"
+    opts.pop("published_auto", None)
+    db.update_project(pid, opts=opts)
+    db.log(pid, "Перевожу в хорошее качество — переделаю только видео сцен")
+    kick(pid)
+
+
+async def translate(pid, lang):
+    """Версия на другом языке: герои и кадры копируются, заново — только озвучка и видео."""
+    p = db.project(pid)
+    sc = p["script"]
+    tr = await llm.chat(prompts.translate_messages(sc, lang), pid, "translate")
+    new_sc = _clean_script(tr if isinstance(tr, dict) else sc, p["format"])
+    # визуальные поля и id — строго из оригинала
+    by_id = {s["id"]: s for s in sc.get("scenes", [])}
+    for s in new_sc["scenes"]:
+        o = by_id.get(s["id"])
+        if o:
+            for k in ("in_shot", "shot", "action", "camera", "speaker", "emotion"):
+                s[k] = o[k]
+    oc = {c["id"]: c for c in sc.get("characters", [])}
+    for c in new_sc["characters"]:
+        if c["id"] in oc:
+            c["look"] = oc[c["id"]]["look"]
+            c["voice_id"] = oc[c["id"]].get("voice_id", c["voice_id"])
+            c["voice"] = oc[c["id"]].get("voice", "")
+    new_sc["setting"], new_sc["music"], new_sc["audio"] = sc.get("setting", ""), sc.get("music", ""), sc.get("audio", "")
+    opts = {k: v for k, v in p["opts"].items() if k not in ("render_sig", "ok_frames", "published_auto", "trim")}
+    opts["ok_script"] = True
+    opts["source"] = pid
+    now = time.time()
+    nid = db.ex(
+        """INSERT INTO projects(created,updated,format,style,lang,idea,video_model,image_model,status,stage,review,
+           secret,autopilot,review_script,review_frames,publish_auto,opts,script,title) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (now, now, p["format"], p["style"], lang, p["idea"], p["video_model"], p["image_model"], "queued", "characters", "",
+         secrets.token_hex(8), 0, 0, 0, 0, json.dumps(opts, ensure_ascii=False), json.dumps(new_sc, ensure_ascii=False),
+         nice_title(new_sc.get("title"), new_sc, p["idea"])))
+    np_ = db.project(nid)
+    for a in db.assets(pid):
+        if a["kind"] in ("char", "frame", "music") and a["status"] == "done" and a["path"] and Path(a["path"]).exists():
+            dst = pdir(np_) / Path(a["path"]).name
+            shutil.copy(a["path"], dst)
+            db.ex("""INSERT OR REPLACE INTO assets(project_id,kind,key,status,task_id,prompt,path,credits,error,attempts,meta,updated)
+                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                  (nid, a["kind"], a["key"], "done", "", a["prompt"], str(dst), 0, "", 0, json.dumps(a["meta"], ensure_ascii=False), now))
+    db.log(nid, f"Версия ролика №{pid} на {'английском' if lang == 'en' else 'русском'}: герои и кадры взяты готовые")
+    kick(nid)
+    return nid
+
+
+def add_to_cast(pid, char_id):
+    p = db.project(pid)
+    ch = next((c for c in p["script"].get("characters", []) if c["id"] == char_id), None)
+    a = db.asset(pid, "char", char_id)
+    if not ch or not a or not a["path"] or not Path(a["path"]).exists():
+        raise RuntimeError("У героя ещё нет картинки")
+    d = MEDIA_DIR / "cast"
+    d.mkdir(exist_ok=True)
+    dst = d / f"cast_{int(time.time())}_{char_id}.png"
+    shutil.copy(a["path"], dst)
+    return db.ex("INSERT INTO cast_members(created,name,look,voice,voice_id,style,image) VALUES(?,?,?,?,?,?,?)",
+                 (time.time(), ch["name"], ch["look"], ch.get("voice", ""), ch.get("voice_id", ""), p["style"], media_rel(dst)))
 
 
 def voices_list():

@@ -43,7 +43,7 @@ export default function Home() {
           <h1>Ролики</h1>
           <div className="hint">Мемы, мультики и факты — от идеи до публикации</div>
         </div>
-        <Btn kind="primary" icon={IconPlus} onClick={() => nav('/new')}>Новый ролик</Btn>
+        <span className="hide-m"><Btn kind="primary" icon={IconPlus} onClick={() => nav('/new')}>Новый ролик</Btn></span>
       </div>
 
       <div className="stats">

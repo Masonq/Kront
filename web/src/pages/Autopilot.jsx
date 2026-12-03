@@ -10,7 +10,8 @@ export default function Autopilot() {
   const [s, setS] = useState(null)
   const [dirty, setDirty] = useState(false)
   const [stats, setStats] = useState(null)
-  useEffect(() => { get('/settings').then(setS); get('/stats').then(setStats).catch(() => {}) }, [])
+  const [meta, setMeta] = useState(null)
+  useEffect(() => { get('/settings').then(setS); get('/stats').then(setStats).catch(() => {}); get('/meta').then(setMeta) }, [])
   if (!s) return <div className="page narrow"><div className="skel" style={{ height: 300 }} /></div>
 
   const set = (k, v) => { setS((x) => ({ ...x, [k]: v })); setDirty(true) }
@@ -20,6 +21,7 @@ export default function Autopilot() {
       autopilot: s.autopilot, autopilot_hours: s.autopilot_hours, autopilot_formats: s.autopilot_formats,
       autopilot_styles: s.autopilot_styles, autopilot_langs: s.autopilot_langs, autopilot_topics: s.autopilot_topics,
       autopilot_publish: s.autopilot_publish, daily_budget_credits: s.daily_budget_credits,
+      autopilot_rubrics: s.autopilot_rubrics, autopilot_cast: s.autopilot_cast,
     }
     await put('/settings', body)
     setDirty(false)
@@ -50,6 +52,12 @@ export default function Autopilot() {
         <Field label="Форматы"><Chips multi value={list('autopilot_formats')} onChange={(v) => set('autopilot_formats', v.join(','))} options={[['meme', 'Мем-сцена'], ['dialog', 'Мультик-диалог'], ['fact', 'Исторический факт']]} /></Field>
         <Field label="Стили"><Chips multi value={list('autopilot_styles')} onChange={(v) => set('autopilot_styles', v.join(','))} options={[['photo', 'Фотореализм'], ['pixar', '3D-мультфильм'], ['cartoon2d', '2D-мультик']]} /></Field>
         <Field label="Языки"><Chips multi value={list('autopilot_langs')} onChange={(v) => set('autopilot_langs', v.join(','))} options={[['ru', 'Русский'], ['en', 'English']]} /></Field>
+        {meta && (
+          <Field label="Рубрики" hint="Чаще всего ролик выйдет в одной из отмеченных рубрик — так канал узнаваем. Пусто — без рубрик">
+            <Chips multi value={list('autopilot_rubrics')} onChange={(v) => set('autopilot_rubrics', v.join(','))} options={Object.entries(meta.rubrics).map(([k, r]) => [k, r.label])} />
+          </Field>
+        )}
+        <Toggle value={s.autopilot_cast === '1'} onChange={(v) => set('autopilot_cast', v ? '1' : '0')} label="Звать героев из труппы" hint="В диалогах часто будут играть твои постоянные герои — получаются сериалы" />
         <Field label="Темы" hint="По одной на строку. Пусто — любые темы. ИИ оценивает идеи и берёт самую сильную, не повторяясь">
           <textarea className="input" rows={4} value={s.autopilot_topics} onChange={(e) => set('autopilot_topics', e.target.value)} placeholder={'животные ведут себя как люди\nофис и начальник\nтайны истории'} />
         </Field>

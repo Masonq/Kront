@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { IconDeviceFloppy, IconPlayerPlay, IconLogout } from '@tabler/icons-react'
+import { IconDeviceFloppy, IconPlayerPlay, IconLogout, IconBroadcast, IconPalette, IconChevronRight } from '@tabler/icons-react'
+import { Link } from 'react-router-dom'
 import { get, post, put, usd } from '../api.js'
 import { Btn, Card, Field, Seg, Toggle, useToast } from '../ui.jsx'
 
@@ -27,6 +28,27 @@ export default function Settings({ onLogout }) {
   return (
     <div className="page narrow">
       <div className="page-head"><div><h1>Настройки</h1><div className="hint">Ключи, модели и расходы</div></div></div>
+
+      <div className="links">
+        <Link to="/channels" className="link-tile"><span className="lt-ico tg"><IconBroadcast size={20} /></span><span><b>Каналы</b><span className="hint">Telegram, YouTube, Instagram, TikTok</span></span><IconChevronRight size={18} /></Link>
+        <Link to="/brand" className="link-tile"><span className="lt-ico br"><IconPalette size={20} /></span><span><b>Бренд и музыка</b><span className="hint">Логотип, водяной знак, треки</span></span><IconChevronRight size={18} /></Link>
+      </div>
+
+      <Card title="Качество по умолчанию">
+        <Toggle value={s.auto_qa === '1'} onChange={(v) => set('auto_qa')(v ? '1' : '0')} label="ИИ-проверка кадров и видео" hint="Брак (текст в кадре, кривые лица) переделывается сам один раз — до дорогого оживления. ≈ 1 цент за проверку" />
+        <Field label="Новые ролики">
+          <Seg value={s.default_quality} onChange={set('default_quality')} options={[['draft', 'Черновик — дёшево'], ['final', 'Сразу финал']]} />
+        </Field>
+        <Field label="Голоса в диалогах">
+          <Seg value={s.dialog_voices} onChange={set('dialog_voices')} options={[['fixed', 'Постоянные'], ['veo', 'Голоса Veo']]} />
+        </Field>
+        <Field label="Качество говорящих сцен">
+          <Seg value={s.talk_resolution} onChange={set('talk_resolution')} options={[['480p', '480p · дешевле'], ['720p', '720p']]} />
+        </Field>
+        <Field label="Музыка">
+          <Seg value={s.music_default} onChange={set('music_default')} options={[['ai', 'ИИ-трек'], ['off', 'Без музыки']]} />
+        </Field>
+      </Card>
 
       <Card title="Расходы" sub={`Баланс Kie: ${stats?.balance_usd != null ? usd(stats.balance_usd) : '—'}${stats?.or_error === 'kie' ? '' : ` · OpenRouter: ${stats?.or_balance != null ? usd(stats.or_balance) : '—'}`}`}>
         <div className="spend">

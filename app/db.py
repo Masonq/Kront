@@ -56,6 +56,17 @@ CREATE TABLE IF NOT EXISTS spend (
   credits REAL DEFAULT 0, usd REAL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, created REAL);
+CREATE TABLE IF NOT EXISTS cast_members (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, name TEXT, look TEXT, voice TEXT DEFAULT '',
+  voice_id TEXT DEFAULT '', style TEXT, image TEXT DEFAULT '', uses INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS schedule (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, at REAL, platforms TEXT DEFAULT '',
+  status TEXT DEFAULT 'planned', error TEXT DEFAULT '', created REAL
+);
+CREATE TABLE IF NOT EXISTS music (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, name TEXT, path TEXT, duration REAL DEFAULT 0
+);
 """
 
 
