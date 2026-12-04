@@ -180,6 +180,8 @@ async def create(body: dict):
         opts["fx"] = "off"
         if body.get("top_text") is not None:
             opts["top_text"] = str(body["top_text"])[:200]
+        if (body.get("place") or "").strip():
+            opts["place"] = str(body["place"]).strip()[:300]
         body["review_script"] = False
         body["review_frames"] = True
     if fmt == "motion":

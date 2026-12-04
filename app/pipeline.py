@@ -1050,8 +1050,16 @@ async def _remix(pid):
         if not orig.exists():
             await asyncio.to_thread(render.run, ["ffmpeg", "-y", "-v", "error", "-ss", f"{mid:.2f}", "-i", str(src), "-frames:v", "1",
                                                  "-vf", "scale=1080:-2", "-q:v", "3", str(orig)])
-        pr = prompts.remix_frame_prompt(style, who_en)
-        sig = _sig("remix", style, who_en, orig.name, len(cast_refs))
+        place = (o.get("place") or "").strip()
+        place_en = place
+        if place:
+            try:
+                from . import studio
+                place_en = await studio.to_en(place)
+            except Exception:
+                pass
+        pr = prompts.remix_frame_prompt(style, who_en, place=place_en)
+        sig = _sig("remix", style, who_en, orig.name, len(cast_refs), place_en)
 
         async def make(s=s, pr=pr, sig=sig, orig=orig):
             return await _kie_asset(p, "frame", s["id"], *_image_input(p, pr, [public_url(p, orig)] + cast_refs, "9:16"), ".png", sig)

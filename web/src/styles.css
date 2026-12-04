@@ -893,3 +893,10 @@ img.sheet { width: 400% !important; height: auto !important; max-width: none; ob
 .humor-t { flex: 1; min-width: 0; color: #d6d6de; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .f-remix .pick-ico { background: linear-gradient(135deg, #ff6b9a, #ffb547); }
 .ref-list { align-items: flex-start; }
+.chips-row { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 14px; }
+.chips-row .chip-mini { cursor: pointer; padding: 6px 11px; font-size: 12.5px; }
+.chip-mini.on { border-color: var(--acc); color: var(--text); background: var(--acc-soft); }
+.ref-ph { width: 100%; aspect-ratio: 1; display: grid; place-items: center; background: var(--s3); color: var(--dim); border-radius: 10px; }
+.ref-ok { position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 50%; background: var(--acc); color: var(--acc-ink); display: grid; place-items: center; }
+.page.narrow { max-width: 720px; }
+.tabbar { grid-template-columns: repeat(3, 1fr); left: 50%; right: auto; width: min(360px, calc(100% - 24px)); transform: translateX(-50%); }

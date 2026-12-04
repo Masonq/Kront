@@ -178,7 +178,7 @@ export default function Project() {
   }
   const tabsEl = (where) => (
 <div className={`ptabs ${where}`}>
-        {[['video', 'Ролик', null], ['scenes', motion ? 'Сцена' : 'Сцены', scenes.length || null], ['director', 'Правки', null], ['publish', 'Выложить', Object.values(p.pubs || {}).filter((x) => x.status === 'done').length || null]]
+        {[['video', 'Ролик', null], ['scenes', remix ? 'Кадры' : motion ? 'Сцена' : 'Сцены', scenes.length || null], ['director', 'Правки', null], ['publish', 'Выложить', Object.values(p.pubs || {}).filter((x) => x.status === 'done').length || null]]
           .filter(([k]) => !(k === 'director' && locked))
           .map(([k, l, n]) => (
             <button key={k} className={`${rtab === k ? 'on' : ''} ${k === 'video' ? 'm-only' : ''}`} onClick={() => setTab(k)}>{l}{n ? <span className="ptab-n">{n}</span> : null}</button>

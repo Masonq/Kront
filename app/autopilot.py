@@ -31,7 +31,8 @@ async def pick_idea(fmt, style, lang, topic, pid=None, trends=None, hits=None):
 
 async def tick():
     s = db.all_settings()
-    if s["autopilot"] != "1":
+    # упрощённый режим: только «та же озвучка, другие герои» — автопилот ничего не генерирует сам
+    if s["autopilot"] != "1" or s.get("simple_mode", "1") == "1":
         return
     now = datetime.now(TZ)
     hours = sorted({int(h) for h in s["autopilot_hours"].split(",") if h.strip().isdigit()})

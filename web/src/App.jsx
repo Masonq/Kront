@@ -15,23 +15,18 @@ const Settings = lazy(() => import('./pages/Settings.jsx'))
 const Cast = lazy(() => import('./pages/Cast.jsx'))
 const Calendar = lazy(() => import('./pages/Calendar.jsx'))
 const Stats = lazy(() => import('./pages/Stats.jsx'))
+const Remake = lazy(() => import('./pages/Remake.jsx'))
 
 const NAV = [
   ['/', 'Ролики', IconMovie],
-  ['/calendar', 'Календарь', IconCalendarEvent],
   ['/new', 'Создать', IconPlus],
-  ['/cast', 'Студия', IconUsers],
-  ['/autopilot', 'Автопилот', IconRobot],
+  ['/channels', 'Каналы', IconBroadcast],
 ]
 const SIDE = [
   ['/', 'Ролики', IconMovie],
   ['/new', 'Создать', IconPlus],
-  ['/calendar', 'Календарь', IconCalendarEvent],
-  ['/cast', 'Студия', IconUsers],
-  ['/autopilot', 'Автопилот', IconRobot],
-  ['/stats', 'Статистика', IconChartBar],
   ['/channels', 'Каналы', IconBroadcast],
-  ['/brand', 'Бренд и музыка', IconPalette],
+  ['/brand', 'Бренд', IconPalette],
 ]
 
 function Logo() {
@@ -95,7 +90,7 @@ export default function App() {
           <Suspense fallback={<div className="page"><div className="skel" style={{ height: 240 }} /></div>}>
             <Routes>
               <Route path="/" element={<Home />} />
-              <Route path="/new" element={<NewVideo />} />
+              <Route path="/new" element={<Remake />} />
               <Route path="/p/:id" element={<Project />} />
               <Route path="/autopilot" element={<Autopilot />} />
               <Route path="/channels" element={<Channels />} />

@@ -460,8 +460,11 @@ def joke_ideas_messages(jokes, lang, mat=None, avoid=None):
     return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
 
 
-def remix_frame_prompt(style, who, extra=""):
-    return (f"Recreate THIS exact frame with the same room, camera angle, framing, lighting, composition and poses, "
-            f"but replace every person with: {who}. Each new character takes the exact place, pose, gesture and clothing role "
+def remix_frame_prompt(style, who, extra="", place=""):
+    where = (f"Move the whole scene to a NEW location: {place}. Keep the same camera angle, framing, composition, distances and poses, "
+             "but the background, furniture and props around are of the new location (keep objects the characters hold). "
+             if place else "Keep the same room, background, lighting and props. ")
+    return (f"Recreate THIS frame: same camera angle, framing and composition. {where}"
+            f"Replace every person with: {who}. Each new character takes the exact place, pose, gesture and clothing role "
             f"of the person they replace (adapt clothes to the new character, keep props they hold). {STYLES[style]['prompt']}. "
             f"{extra} Remove ALL on-screen text, captions, subtitles, logos and watermarks. No text in the image.")

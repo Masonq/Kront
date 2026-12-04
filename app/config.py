@@ -147,6 +147,7 @@ DEFAULT_SETTINGS = {
     "motion_model": "kling-2.6/motion-control",
     "autopilot_series": "1",
     "autopilot_refs": "1",
+    "simple_mode": "1",
     "mock": "0",
     # бренд
     "brand_name": "",
