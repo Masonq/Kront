@@ -71,6 +71,9 @@ export default function Settings({ onLogout }) {
           <Seg value={s.talk_resolution} onChange={set('talk_resolution')} options={[['480p', '480p · дешевле'], ['720p', '720p']]} />
         </Field>
         <Toggle value={(s.fx_default || 'on') === 'on'} onChange={(v) => set('fx_default')(v ? 'on' : 'off')} label="Эффекты в новых роликах" hint="Наезд камеры на панчлайне, смена планов, звуки. Выключаются в каждом ролике бесплатно" />
+        <Field label="Исторические факты" hint="Картинки с движением: видео только в 2 главных сценах, остальное — плавные наезды. В 3–4 раза дешевле">
+          <Seg value={s.fact_mode || 'kenburns'} onChange={set('fact_mode')} options={[['kenburns', 'Картинки с движением'], ['veo', 'Всё видео']]} />
+        </Field>
         <Field label="Музыка">
           <Seg value={s.music_default} onChange={set('music_default')} options={[['ai', 'ИИ-трек'], ['off', 'Без музыки']]} />
         </Field>
@@ -139,6 +142,9 @@ export default function Settings({ onLogout }) {
           <select className="input" value={s.video_model} onChange={(e) => set('video_model')(e.target.value)}>
             {Object.entries(meta.video_models).map(([k, m]) => <option key={k} value={k}>{m.label} — ≈ {usd(m.credits * 0.005)} за сцену</option>)}
           </select>
+        </Field>
+        <Field label="«Повтори движение»" hint="Модель переноса движения из видео-образца на героя">
+          <Seg value={s.motion_model || 'kling-2.6/motion-control'} onChange={set('motion_model')} options={Object.entries(meta.motion_models || {}).map(([k, l]) => [k, l])} />
         </Field>
         <Field label="Качество видео"><Seg value={s.resolution} onChange={set('resolution')} options={[['720p', '720p'], ['1080p', '1080p']]} /></Field>
         <Field label="Голос рассказчика (факты)" right={<a className="link-btn" href={`https://static.aiquickdraw.com/elevenlabs/voice/${s.narrator_voice}.mp3`} target="_blank" rel="noreferrer"><IconPlayerPlay size={15} />Послушать</a>}>

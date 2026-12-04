@@ -1,20 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus, IconVideo, IconX, IconTrendingUp, IconUpload } from '@tabler/icons-react'
+import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus, IconVideo, IconX, IconTrendingUp, IconUpload, IconWalk, IconMapPin, IconPhotoScan, IconMovie } from '@tabler/icons-react'
 import { api, get, post, usd } from '../api.js'
-import { Btn, Card, Field, Modal, Seg, Toggle, useToast } from '../ui.jsx'
+import { Ava, Btn, Card, Field, Modal, Seg, Toggle, useToast } from '../ui.jsx'
 
 const FORMATS = [
   ['meme', 'Мем-сцена', 'Одна смешная ситуация и подпись сверху. 8–15 секунд', IconMoodHappy, 'f-meme'],
   ['dialog', 'Мультик-диалог', 'Анекдот в 4–7 сценах, герои говорят голосами', IconMessages, 'f-dialog'],
   ['fact', 'Исторический факт', 'Рассказчик и сцены, только правдивые факты', IconBuildingBank, 'f-fact'],
+  ['motion', 'Повтори движение', 'Твой герой повторяет танец или движение из видео', IconWalk, 'f-motion'],
 ]
 const STYLES = [
   ['photo', 'Фотореализм', 'Как в жизни', IconCamera, 's-photo'],
   ['pixar', '3D-мульт', 'В духе Pixar', IconCube, 's-pixar'],
   ['cartoon2d', '2D-мульт', 'Рисованный', IconBrush, 's-2d'],
 ]
-const SCENES = { meme: [1, 1], dialog: [5, 2], fact: [6, 1] }
+const SCENES = { meme: [1, 1], dialog: [5, 2], fact: [6, 1], motion: [1, 1] }
 
 export default function NewVideo() {
   const nav = useNavigate()
@@ -23,7 +24,7 @@ export default function NewVideo() {
   const [settings, setSettings] = useState(null)
   const [cast, setCast] = useState([])
   const [music, setMusic] = useState([])
-  const [f, setF] = useState({ format: 'dialog', style: 'pixar', lang: 'ru', idea: '', video_model: '', review_script: true, review_frames: false, publish_auto: false, mat: false, rubric: '', cast: [], quality: '', voices: '', music: '' })
+  const [f, setF] = useState({ format: 'dialog', style: 'pixar', lang: 'ru', idea: '', video_model: '', review_script: true, review_frames: false, publish_auto: false, mat: false, rubric: '', cast: [], quality: '', voices: '', music: '', location: '', fact_mode: '', motion_video: '', motion_cover: '', motion_secs: 0, orientation: 'video', look: '' })
   const [ideas, setIdeas] = useState(null)
   const [ideasOpen, setIdeasOpen] = useState(false)
   const [topic, setTopic] = useState('')
@@ -33,15 +34,19 @@ export default function NewVideo() {
   const [ref, setRef] = useState(null)
   const [refBusy, setRefBusy] = useState(false)
   const refInput = React.useRef()
+  const motionInput = React.useRef()
+  const [locs, setLocs] = useState([])
+  const [motionBusy, setMotionBusy] = useState(false)
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }))
 
   useEffect(() => {
     get('/meta').then(setMeta)
     get('/settings').then((s) => {
       setSettings(s)
-      setF((x) => ({ ...x, video_model: x.video_model || s.video_model, quality: x.quality || s.default_quality || 'final', voices: x.voices || s.dialog_voices || 'fixed', music: x.music || s.music_default || 'ai' }))
+      setF((x) => ({ ...x, video_model: x.video_model || s.video_model, quality: x.quality || s.default_quality || 'final', voices: x.voices || s.dialog_voices || 'fixed', music: x.music || s.music_default || 'ai', fact_mode: x.fact_mode || s.fact_mode || 'kenburns' }))
     })
     get('/cast').then(setCast).catch(() => {})
+    get('/locations').then(setLocs).catch(() => {})
     get('/music').then(setMusic).catch(() => {})
     get('/refs').then(setRefs).catch(() => {})
     get('/trends').then(setTrends).catch(() => {})
@@ -61,6 +66,19 @@ export default function NewVideo() {
     } catch (x) { toast(x.message, 'err') }
     setRefBusy(false)
   }
+  const uploadMotion = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setMotionBusy(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const r = await api('/motion/upload', { method: 'POST', body: fd })
+      setF((x) => ({ ...x, motion_video: r.video, motion_cover: r.cover, motion_secs: r.seconds }))
+    } catch (x) { toast(x.message, 'err') }
+    setMotionBusy(false)
+  }
   const useRef_ = (r) => {
     setF((x) => ({ ...x, ref_id: r.id, format: r.format, style: r.style, idea: x.idea || r.idea || '', rubric: '' }))
     setRef(null)
@@ -74,8 +92,14 @@ export default function NewVideo() {
   }
 
   const draft = f.quality === 'draft'
+  const motion = f.format === 'motion'
   const est = useMemo(() => {
     if (!meta || !settings) return null
+    const img0 = (meta.image_models[settings.image_model] || { credits: 18 }).credits
+    if (f.format === 'motion') {
+      const secs = Math.min(f.orientation === 'image' ? 10 : 30, f.motion_secs || 10)
+      return (img0 * (f.cast.length ? 1 : 2) + secs * 6 + 2) * 0.005
+    }
     const [scenes, chars] = SCENES[f.format]
     const img = (meta.image_models[settings.image_model] || { credits: 18 }).credits
     const vm = meta.video_models[draft ? 'veo3_lite' : f.video_model] || { credits: 65 }
@@ -83,9 +107,10 @@ export default function NewVideo() {
     let clip = vm.credits
     if (f.format === 'dialog' && f.voices === 'fixed') clip = (draft ? 3 : 12) * 3.2 + 4
     const music = f.music === 'ai' ? 12 : 0
-    const credits = img * (scenes + charsN) + clip * scenes + (f.format === 'fact' ? 12 : 0) + music
+    const animated = f.format === 'fact' && f.fact_mode === 'kenburns' ? 2 : scenes
+    const credits = img * (scenes + charsN) + clip * animated + (f.format === 'fact' ? 12 : 0) + music
     return credits * 0.005 + 0.04
-  }, [meta, settings, f.format, f.video_model, f.voices, f.cast, f.music, draft])
+  }, [meta, settings, f.format, f.video_model, f.voices, f.cast, f.music, f.fact_mode, f.orientation, f.motion_secs, draft])
 
   const loadIdeas = async () => {
     setIdeasOpen(true)
@@ -93,13 +118,15 @@ export default function NewVideo() {
     try { setIdeas(await post('/ideas', { format: f.format, style: f.style, lang: f.lang, topic, trends: useTrends })) } catch (e) { toast(e.message, 'err'); setIdeasOpen(false) }
   }
   const create = async () => {
+    if (motion && !f.motion_video) return toast('Загрузи видео с движением', 'err')
     try {
       const r = await post('/projects', f)
       nav(`/p/${r.id}`)
     } catch (e) { toast(e.message, 'err') }
   }
   const myCast = cast.filter((c) => c.style === f.style)
-  const toggleCast = (id) => setF((x) => ({ ...x, cast: x.cast.includes(id) ? x.cast.filter((i) => i !== id) : [...x.cast, id].slice(0, 3) }))
+  const toggleCast = (id) => setF((x) => ({ ...x, cast: x.cast.includes(id) ? x.cast.filter((i) => i !== id) : motion ? [id] : [...x.cast, id].slice(0, 3) }))
+  const myLocs = locs.filter((l) => l.style === f.style)
 
   return (
     <div className="page narrow">
@@ -136,7 +163,7 @@ export default function NewVideo() {
         )}
       </Card>
 
-      {meta && (
+      {meta && !motion && (
         <>
           <div className="section-label">Рубрика <span className="sl-hint">необязательно</span></div>
           <div className="rubrics">
@@ -150,9 +177,9 @@ export default function NewVideo() {
       )}
 
       <div className="section-label">Формат</div>
-      <div className="pick3">
+      <div className="pick3 formats">
         {FORMATS.map(([k, t, d, I, cls]) => (
-          <button key={k} className={`pick ${cls} ${f.format === k ? 'on' : ''}`} onClick={() => setF((x) => ({ ...x, format: k, rubric: x.rubric && meta?.rubrics[x.rubric]?.format !== k ? '' : x.rubric }))}>
+          <button key={k} className={`pick ${cls} ${f.format === k ? 'on' : ''}`} onClick={() => setF((x) => ({ ...x, format: k, cast: k === 'motion' ? x.cast.slice(0, 1) : x.cast, rubric: x.rubric && meta?.rubrics[x.rubric]?.format !== k ? '' : x.rubric }))}>
             <span className="pick-ico"><I size={24} stroke={1.8} /></span>
             <span className="pick-title">{t}</span>
             <span className="pick-text">{d}</span>
@@ -171,14 +198,40 @@ export default function NewVideo() {
         ))}
       </div>
 
+      {motion && (
+        <Card title="Видео с движением" sub="Танец или жест 3–30 секунд. Лучше, когда человек виден по пояс или целиком"
+          right={<Btn small icon={IconUpload} busy={motionBusy} onClick={() => motionInput.current.click()}>{motionBusy ? 'Загружаю…' : f.motion_video ? 'Заменить' : 'Загрузить'}</Btn>}>
+          <input ref={motionInput} type="file" accept="video/*" hidden onChange={uploadMotion} />
+          {f.motion_video ? (
+            <div className="motion-src">
+              <video src={f.motion_video} poster={f.motion_cover} muted playsInline loop autoPlay />
+              <div className="motion-info">
+                <b>Образец загружен · {f.motion_secs} с</b>
+                <span className="hint">Звук из образца останется в ролике</span>
+              </div>
+            </div>
+          ) : (
+            <button className="drop" onClick={() => motionInput.current.click()}><IconMovie size={22} /><span>Выбрать видео из галереи</span></button>
+          )}
+          <Field label="Длина" hint={f.orientation === 'video' ? 'Герой поворачивается как человек в видео, до 30 секунд' : 'Герой смотрит как на картинке, до 10 секунд'}>
+            <Seg value={f.orientation} onChange={set('orientation')} options={[['video', 'Как в видео · до 30 с'], ['image', 'Как на картинке · до 10 с']]} />
+          </Field>
+          {!f.cast.length && (
+            <Field label="Кто повторяет" hint="Или выбери героя из труппы ниже">
+              <input className="input" value={f.look} onChange={(e) => set('look')(e.target.value)} placeholder="Например: енот в шляпе и кедах" />
+            </Field>
+          )}
+        </Card>
+      )}
+
       {f.format !== 'fact' && (
-        <Card title="Герои из труппы" sub={myCast.length ? 'До трёх героев — с тем же лицом и голосом' : 'В этом стиле пока никого. Сохраняй удачных героев кнопкой «В труппу»'}
+        <Card title="Герои из труппы" sub={motion ? (myCast.length ? 'Один герой — повторит движение' : 'В этом стиле пока никого') : myCast.length ? 'До трёх героев — с тем же лицом и голосом' : 'В этом стиле пока никого. Сохраняй удачных героев кнопкой «В труппу»'}
           right={<Link to="/cast" className="link-btn"><IconUserPlus size={16} />Труппа</Link>}>
           {myCast.length > 0 && (
             <div className="cast-pick">
               {myCast.map((c) => (
                 <button key={c.id} className={`cast-chip ${f.cast.includes(c.id) ? 'on' : ''}`} onClick={() => toggleCast(c.id)}>
-                  <span className="cast-ava">{c.image && <img src={c.image} alt="" />}{f.cast.includes(c.id) && <span className="cast-ok"><IconCheck size={13} stroke={3} /></span>}</span>
+                  <span className="cast-ava">{c.image && <Ava src={c.image} />}{f.cast.includes(c.id) && <span className="cast-ok"><IconCheck size={13} stroke={3} /></span>}</span>
                   <span className="cast-name">{c.name}</span>
                 </button>
               ))}
@@ -187,18 +240,37 @@ export default function NewVideo() {
         </Card>
       )}
 
+      <Card title="Локация" sub={myLocs.length ? 'Место действия из библиотеки — фон будет тем же' : 'В этом стиле пока нет. Сохраняй удачные места кнопкой «В локации»'}
+        right={<Link to="/cast?tab=locations" className="link-btn"><IconMapPin size={16} />Локации</Link>}>
+        {myLocs.length > 0 && (
+          <div className="loc-pick">
+            <button className={`loc-chip none ${!f.location ? 'on' : ''}`} onClick={() => set('location')('')}><span>Придумает ИИ</span></button>
+            {myLocs.map((l) => (
+              <button key={l.id} className={`loc-chip ${f.location === l.id ? 'on' : ''}`} onClick={() => set('location')(f.location === l.id ? '' : l.id)}>
+                <img src={l.image} alt="" /><span>{l.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </Card>
+
       <Card>
         <Field label="Язык">
           <Seg value={f.lang} onChange={set('lang')} options={[['ru', 'Русский'], ['en', 'English']]} />
         </Field>
-        <Field label="Идея" hint="Можно оставить пустым — ИИ придумает сам. Или вставь анекдот целиком."
-          right={<button className="link-btn" onClick={() => (ideas ? setIdeasOpen(true) : loadIdeas())}><IconBulb size={16} />Подобрать идеи</button>}>
-          <textarea className="input" rows={4} value={f.idea} onChange={(e) => set('idea')(e.target.value)}
-            placeholder={f.format === 'fact' ? 'Например: почему Наполеона считали низким' : f.format === 'meme' ? 'Например: медвежонок — глава семьи за ужином' : 'Например: пчела просит пчеловода воткнуть фумигатор'} />
+        <Field label={motion ? 'О чём ролик' : 'Идея'} hint={motion ? 'Для подписи сверху и текста поста. Можно оставить пустым' : 'Можно оставить пустым — ИИ придумает сам. Или вставь анекдот целиком.'}
+          right={motion ? null : <button className="link-btn" onClick={() => (ideas ? setIdeasOpen(true) : loadIdeas())}><IconBulb size={16} />Подобрать идеи</button>}>
+          <textarea className="input" rows={motion ? 2 : 4} value={f.idea} onChange={(e) => set('idea')(e.target.value)}
+            placeholder={motion ? 'Например: когда включили твой трек на свадьбе' : f.format === 'fact' ? 'Например: почему Наполеона считали низким' : f.format === 'meme' ? 'Например: медвежонок — глава семьи за ужином' : 'Например: пчела просит пчеловода воткнуть фумигатор'} />
         </Field>
       </Card>
 
-      <Card title="Качество и звук">
+      {!motion && <Card title="Качество и звук">
+        {f.format === 'fact' && (
+          <Field label="Как оживлять сцены" hint={f.fact_mode === 'kenburns' ? 'Плавные наезды и панорамы по кадрам, настоящее видео — только для 2 главных сцен. В 3–4 раза дешевле' : 'Каждая сцена — настоящее видео Veo'}>
+            <Seg value={f.fact_mode} onChange={set('fact_mode')} options={[['kenburns', 'Картинки с движением'], ['veo', 'Всё видео']]} />
+          </Field>
+        )}
         <Field label="Качество" hint={draft ? 'Veo Lite 720p — примерно вдвое дешевле. Понравится — одной кнопкой переделаешь видео в хорошем качестве, кадры останутся' : 'Сразу финальное качество'}>
           <Seg value={f.quality} onChange={set('quality')} options={[['draft', 'Черновик — дёшево'], ['final', 'Сразу финал']]} />
         </Field>
@@ -214,9 +286,9 @@ export default function NewVideo() {
             <option value="off">Без музыки</option>
           </select>
         </Field>
-      </Card>
+      </Card>}
 
-      {!draft && (
+      {!draft && !motion && (
         <Card title="Модель видео" sub={f.format === 'dialog' && f.voices === 'fixed' ? 'Для сцен без реплик — говорящие сцены делает модель липсинка' : 'Можно менять для каждого ролика'}>
           <div className="models">
             {meta && Object.entries(meta.video_models).map(([k, m]) => (
@@ -230,10 +302,10 @@ export default function NewVideo() {
       )}
 
       <Card title="Как делать">
-        <Toggle value={f.review_script} onChange={set('review_script')} label="Показать сценарий перед генерацией" hint="Поправишь реплики до трат на картинки и видео" />
-        <Toggle value={f.review_frames} onChange={set('review_frames')} label="Проверить кадры перед оживлением" hint="ИИ и так проверяет каждый кадр, но можно посмотреть и самому" />
+        {!motion && <Toggle value={f.review_script} onChange={set('review_script')} label="Показать сценарий перед генерацией" hint="Поправишь реплики до трат на картинки и видео" />}
+        <Toggle value={f.review_frames} onChange={set('review_frames')} label="Проверить кадры перед оживлением" hint={motion ? 'Посмотришь позу героя до оживления' : 'ИИ и так проверяет каждый кадр, но можно посмотреть и самому'} />
         <Toggle value={f.publish_auto} onChange={set('publish_auto')} label="Сразу опубликовать, когда будет готов" hint="Во все подключённые каналы" />
-        <Toggle value={f.mat} onChange={set('mat')} label="Можно мат" hint="Соцсети могут урезать охват" />
+        {!motion && <Toggle value={f.mat} onChange={set('mat')} label="Можно мат" hint="Соцсети могут урезать охват" />}
       </Card>
 
       <div className="create-bar">

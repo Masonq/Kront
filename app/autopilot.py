@@ -45,7 +45,14 @@ async def tick():
     if credits >= float(s["daily_budget_credits"] or 0):
         db.log(None, "Автопилот: дневной бюджет исчерпан, пропускаю", "warn")
         return
-    fmts = [f for f in s["autopilot_formats"].split(",") if f] or ["meme"]
+    ser_ids = [r["id"] for r in db.q("SELECT id FROM series WHERE active=1")] if s.get("autopilot_series", "1") != "0" else []
+    if ser_ids and random.random() < 0.5:
+        from . import studio
+        sid = random.choice(ser_ids)
+        studio.next_episode(sid, "", "final", publish_auto=s["autopilot_publish"] == "1", autopilot=True, review=False)
+        db.log(None, f"Автопилот: новая серия сериала №{sid}")
+        return
+    fmts = [f for f in s["autopilot_formats"].split(",") if f and f != "motion"] or ["meme"]
     styles = [x for x in s["autopilot_styles"].split(",") if x] or ["pixar"]
     langs = [x for x in s["autopilot_langs"].split(",") if x] or ["ru"]
     w = extras.learned_weights() if s.get("autopilot_learn", "1") == "1" else {}

@@ -313,12 +313,23 @@ async def _write_script(p):
     if p["opts"].get("ref_rule"):
         extra += "\nREFERENCE FORMAT (follow it closely, but new joke and new characters): " + p["opts"]["ref_rule"]
     cast = _cast_payload(p["opts"].get("cast"))
+    from . import studio
+    loc = studio.location(p["opts"].get("location"))
+    if loc:
+        extra += f"\nSETTING IS FIXED (use exactly this as 'setting', all scenes happen here): {loc['description']}"
+    ser = studio.series(p["opts"].get("series"))
+    if ser:
+        prev = [e["summary"] for e in studio.episodes(ser["id"], before=p["id"])]
+        extra += "\nSERIES: " + prompts.series_rule(dict(ser), prev) + " Make 6-8 scenes, about 30-40 seconds in total."
 
     async def one(angle):
         msgs = prompts.script_messages(p["format"], p["style"], p["lang"], p["idea"] or "", extra + "\n" + angle,
                                        p["opts"].get("rubric"), cast)
         try:
-            return _apply_cast(p, _clean_script(await llm.chat(msgs, p["id"], "script"), p["format"]))
+            sc = _apply_cast(p, _clean_script(await llm.chat(msgs, p["id"], "script"), p["format"]))
+            if loc:
+                sc["setting"] = loc["description"]
+            return sc
         except Exception as e:
             db.log(p["id"], f"Вариант сценария не вышел: {str(e)[:120]}", "warn")
             return None
@@ -368,7 +379,7 @@ async def _pipeline(pid):
     _set_progress(pid, "script", 0.2)
     if not p["script"].get("scenes"):
         db.log(pid, "Пишу сценарий")
-        sc = await _write_script(p)
+        sc = await (_motion_script(p) if p["format"] == "motion" else _write_script(p))
         db.update_project(pid, script=sc, title=nice_title(sc.get("title"), sc, p["idea"]))
         db.log(pid, f"Сценарий готов: {nice_title(sc.get('title'), sc, p['idea'])}")
         p = db.project(pid)
@@ -391,7 +402,7 @@ async def _pipeline(pid):
 
     async def one_char(c):
         async def make():
-            return await _kie_asset(p, "char", c["id"], *_image_input(p, prompts.character_prompt(style, c), [], "1:1"),
+            return await _kie_asset(p, "char", c["id"], *_image_input(p, prompts.character_prompt(style, c), [], "16:9"),
                                     ".png", _sig(style, c.get("look")))
         path = await make()
         char_refs[c["id"]] = public_url(p, path)
@@ -401,6 +412,10 @@ async def _pipeline(pid):
 
     # 3. Кадры (+ ИИ-проверка до дорогого оживления)
     frames = {}
+    from . import studio
+    loc = studio.location(p["opts"].get("location"))
+    loc_file = studio.location_path(loc)
+    loc_url = public_url(p, loc_file) if loc_file else None
 
     async def one_frame(s, env):
         refs = [char_refs[c] for c in s.get("in_shot", []) if c in char_refs]
@@ -408,7 +423,10 @@ async def _pipeline(pid):
         if env:
             refs.append(env)
         pr = prompts.frame_prompt(style, sc, s, bool(env))
-        sig = _sig(style, sc.get("setting"), s.get("shot"), s.get("camera"), s.get("in_shot"), s.get("speaker"), s.get("emotion"), sig_refs)
+        parts = [style, sc.get("setting"), s.get("shot"), s.get("camera"), s.get("in_shot"), s.get("speaker"), s.get("emotion"), sig_refs]
+        if loc_file:
+            parts.append(loc_file.name)
+        sig = _sig(*parts)
         in_shot = [c for c in chars if c["id"] in s.get("in_shot", [])]
 
         async def make():
@@ -416,7 +434,9 @@ async def _pipeline(pid):
         frames[s["id"]] = await _with_qa(p, "frame", s["id"], make, lambda url: prompts.qa_frame_messages(url, s, in_shot))
         _set_progress(pid, "frames", len(frames) / max(1, len(scenes)))
 
-    if scenes:
+    if scenes and loc_url:
+        await asyncio.gather(*[one_frame(s, loc_url) for s in scenes])
+    elif scenes:
         await one_frame(scenes[0], None)
         env = public_url(p, frames[scenes[0]["id"]])
         await asyncio.gather(*[one_frame(s, env) for s in scenes[1:]])
@@ -448,9 +468,32 @@ async def _pipeline(pid):
     _set_progress(pid, "animate", 0)
     clips = {}
 
+    keys = key_scenes(sc)
+    kb = fmt == "fact" and fact_mode(p) == "kenburns"
+
     async def one_clip(s):
         url = public_url(p, frames[s["id"]])
         frame_sig = Path(frames[s["id"]]).name
+        if kb and s["id"] not in keys:
+            clips[s["id"]] = await asyncio.to_thread(_kb_clip, p, s, frames[s["id"]], voices.get(s["id"]), scenes.index(s))
+            _set_progress(pid, "animate", len(clips) / max(1, len(scenes)))
+            return
+        if fmt == "motion":
+            mv = p["opts"].get("motion_video") or ""
+            mfile = MEDIA_DIR / mv.split("/media/", 1)[1] if "/media/" in mv else None
+            if not mfile or not mfile.exists():
+                raise RuntimeError("Нет видео-образца движения")
+            model = db.get_setting("motion_model") or "kling-2.6/motion-control"
+            res = "720p" if quality(p) == "draft" else (p["opts"].get("motion_res") or "720p")
+            inp = (model, {"prompt": prompts.motion_prompt(style, sc), "input_urls": [url], "video_urls": [public_url(p, mfile)],
+                           "mode": res, "character_orientation": p["opts"].get("orientation") or "video"})
+            sig = _sig("motion", model, res, frame_sig, mfile.name, p["opts"].get("orientation"))
+
+            async def make_m():
+                return await _kie_asset(p, "clip", s["id"], *inp, ".mp4", sig)
+            clips[s["id"]] = await make_m()
+            _set_progress(pid, "animate", 1)
+            return
         spk = next((c for c in chars if c["id"] == s.get("speaker")), {})
         talk = fmt == "dialog" and vmode == "fixed" and s["id"] in voices
         if talk:
@@ -509,6 +552,58 @@ async def _pipeline(pid):
         opts["published_auto"] = True
         db.update_project(pid, opts=opts)
         await publish.publish_all(pid)
+
+
+# ---------- дешёвые факты и повтор движения ----------
+def fact_mode(p):
+    return p["opts"].get("fact_mode") or db.get_setting("fact_mode") or "kenburns"
+
+
+def key_scenes(sc):
+    """Сцены, которые оживляются настоящим видео в дешёвом режиме: первая (зацепка) и одна ударная."""
+    scenes = sc.get("scenes") or []
+    if not scenes:
+        return set()
+    keys = [scenes[0]["id"]]
+    punch = next((s["id"] for s in scenes[1:] if s.get("punch")), None)
+    if punch:
+        keys.append(punch)
+    return set(keys)
+
+
+def _kb_clip(p, s, frame, voice, idx):
+    secs = round(max(3.0, (render.duration(voice) if voice else 3.5) + 0.8), 1)
+    dst = pdir(p) / f"kb_{s['id']}_{Path(frame).stem[-10:]}_{secs}_{idx % 5}.mp4"
+    if not dst.exists():
+        for old in pdir(p).glob(f"kb_{s['id']}_*.mp4"):
+            old.unlink(missing_ok=True)
+        render.kenburns(frame, dst, secs, idx)
+    a = db.ensure_asset(p["id"], "clip", s["id"])
+    meta = a["meta"]
+    meta.update({"kb": 1, "duration": secs})
+    db.update_asset(a["id"], status="done", path=str(dst), prompt="kb:" + dst.name, task_id="", error="", meta=meta)
+    return str(dst)
+
+
+async def _motion_script(p):
+    o = p["opts"]
+    r = await llm.chat(prompts.motion_caption_messages(p["idea"], p["lang"]), p["id"], "script")
+    from . import studio
+    loc = studio.location(o.get("location"))
+    cast = _cast_payload(o.get("cast"))
+    if cast:
+        ch = cast[0]
+    else:
+        look = await studio.to_en(o.get("look") or p["idea"] or "funny cartoon character")
+        ch = {"id": "c1", "name": "Герой", "look": look, "voice": "", "voice_id": ""}
+    sc = {"title": r.get("title") or p["idea"], "top_text": r.get("top_text") or "", "caption": r.get("caption") or "",
+          "hashtags": r.get("hashtags") or [], "characters": [ch],
+          "setting": loc["description"] if loc else (r.get("setting") or "simple bright room, plain wall"),
+          "scenes": [{"id": "s1", "in_shot": [ch["id"]], "speaker": "", "line": "",
+                      "shot": "the character stands in the middle of the location facing the camera, whole body visible from head to knees, "
+                              "arms relaxed, neutral pose, centered, eye-level medium-wide shot",
+                      "camera": "static", "action": "repeats the reference motion"}]}
+    return _apply_cast(p, _clean_script(sc, "motion"))
 
 
 # ---------- эффекты ----------
@@ -763,6 +858,8 @@ def approve(pid, what):
 def regenerate(pid, kind, key, prompt_extra=None):
     """Переделать один элемент. Остальное не трогаем — деньги не тратятся повторно."""
     a = db.asset(pid, kind, key)
+    if a and kind == "clip" and a["meta"].get("kb"):
+        Path(a["path"] or "/nonexistent").unlink(missing_ok=True)
     if a:
         meta = a["meta"]
         for k in ("locked", "qa", "qa_path", "qa_regen"):

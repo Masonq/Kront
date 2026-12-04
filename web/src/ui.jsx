@@ -231,3 +231,9 @@ export function fmtNum(n) {
   if (n >= 1e3) return (n / 1e3).toFixed(1).replace('.0', '') + 'K'
   return String(n)
 }
+
+// Картинка героя: если это лист с 4 ракурсами — показываем первый (анфас)
+export function Ava({ src, alt = '' }) {
+  const [wide, setWide] = useState(false)
+  return <img src={src} alt={alt} className={wide ? 'sheet' : ''} onLoad={(e) => setWide(e.currentTarget.naturalWidth > e.currentTarget.naturalHeight * 1.4)} />
+}

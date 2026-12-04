@@ -99,9 +99,15 @@ Return ONLY JSON: {{"ideas":[{{"idea":"1–2 sentences","format":"meme|dialog|fa
 
 
 def character_prompt(style, ch):
-    return (f"{STYLES[style]['prompt']}. Character reference sheet of ONE character: {ch.get('look','')}. "
-            "Full body and clear face, front three-quarter view, neutral expressive pose, plain light grey studio background, "
-            "centered, no text, no letters, no watermark, no frame.")
+    return (f"{STYLES[style]['prompt']}. Character turnaround reference sheet of ONE character: {ch.get('look','')}. "
+            "Four full-body views of the SAME character side by side on one wide image, left to right: front view, "
+            "three-quarter view, side profile, back view. Identical design, colors and proportions in every view, clear face, "
+            "neutral pose, plain light grey studio background, evenly spaced, no text, no letters, no labels, no watermark.")
+
+
+def front_prompt(style, ch):
+    return (f"{STYLES[style]['prompt']}. Single portrait of the character from the reference sheet: {ch.get('look','')}. "
+            "Front view, head and shoulders, centered, plain light grey background, no text.")
 
 
 def frame_prompt(style, script, scene, has_env_ref):
@@ -112,6 +118,7 @@ def frame_prompt(style, script, scene, has_env_ref):
          f"Shot: {scene.get('shot','')}. Camera: {scene.get('camera','')}. ")
     if who_txt:
         p += f"Characters in frame: {who_txt}. Keep every character EXACTLY as in the character reference images (same design, colors, proportions). "
+        p += ("A reference image may be a turnaround sheet with several views of the same character — draw each character only ONCE. ")
     if scene.get("speaker") and scene["speaker"] in chars:
         p += f"{chars[scene['speaker']]['name']} is the focus, face clearly visible, mouth slightly open, {scene.get('emotion','')}. "
     if has_env_ref:
@@ -223,3 +230,47 @@ def reference_messages(sheet_url, transcript):
     user = [{"type": "text", "text": "Transcript: " + (transcript or "(no speech)")},
             {"type": "image_url", "image_url": {"url": sheet_url}}]
     return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
+
+
+def series_rule(series, prev):
+    txt = (f"This is episode {len(prev) + 1} of the series '{series['name']}'. Premise: {series['premise']}. "
+           "Keep characters, their personalities and running gags consistent. Continue the story logically from previous episodes, "
+           "each episode is a complete mini-story with its own punchline, and ends with a small hook for the next one. "
+           f"top_text MUST be like 'Серия {len(prev) + 1}: <short title>' (or 'Episode N: ...' in English).")
+    if prev:
+        txt += " Previous episodes (oldest first): " + " | ".join(prev[-6:])
+    return txt
+
+
+def director_messages(script, opts, history, message, scene_id=None):
+    state = {"script": script, "music": opts.get("music", "ai"), "sub_mode": opts.get("sub_mode", "auto"), "fx": opts.get("fx", "on")}
+    focus = (f"The user is talking ONLY about scene {scene_id}; change only that scene unless the request clearly needs more. "
+             if scene_id else "")
+    sys = ("You are the director of a short comedy video. The user asks for changes in plain Russian. "
+           "Decide the minimal set of changes and return ONLY JSON: "
+           '{"reply":"short answer in Russian: what you will change and why", '
+           '"script": <FULL modified script JSON, same schema and ids; keep unchanged scenes exactly as they are>, '
+           '"music":"ai|off|null", "sub_mode":"auto|word|phrase|none|null", "fx":"on|off|null"}. '
+           "Visual fields (shot, action, camera, look, setting) are in English, lines in the video language. "
+           "Keep scene ids. To add a scene use id ''. To delete — omit it. Prefer changing lines over visuals when it achieves the goal (cheaper). "
+           + focus)
+    msgs = [{"role": "system", "content": sys}]
+    for h in history[-6:]:
+        msgs.append({"role": h["role"], "content": h["text"]})
+    msgs.append({"role": "user", "content": "CURRENT STATE: " + json.dumps(state, ensure_ascii=False) + "\nREQUEST: " + message})
+    return msgs
+
+
+def motion_caption_messages(idea, lang):
+    lang_name = LANGS.get(lang, "Russian")
+    sys = (f"You write captions for a viral short where a character repeats a trending dance/motion. Language: {lang_name}. "
+           'Return ONLY JSON {"title":"2-5 words","top_text":"funny meme caption, max 7 words, no emoji","caption":"post text 1-2 lines",'
+           '"hashtags":["5-8 tags without #"],"setting":"short English description of a fitting background location"}')
+    return [{"role": "system", "content": sys}, {"role": "user", "content": idea or "funny dance"}]
+
+
+def motion_prompt(style, sc):
+    ch = (sc.get("characters") or [{}])[0]
+    return (f"The character from the image ({ch.get('look', '')}) performs exactly the same body motion and dance as the person "
+            f"in the reference video, {STYLES[style]['label']} style, keep the character design, background and proportions "
+            "from the image, smooth natural movement, no text on screen.")

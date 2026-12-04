@@ -124,6 +124,20 @@ def _mock(messages):
                 s["line"] = "EN: " + s["line"]
         data["top_text"] = ("EN: " + data["top_text"]) if data.get("top_text") else ""
         return data
+    if "director of a short comedy video" in sys:
+        import json as _j
+        last = messages[-1]["content"]
+        st = _j.loads(last.split("CURRENT STATE: ", 1)[1].split("\nREQUEST: ", 1)[0])
+        sc = st["script"]
+        req = last.split("\nREQUEST: ", 1)[1]
+        for s in sc.get("scenes", [])[:1]:
+            s["line"] = (s.get("line") or "") + " (правка)"
+        if "фон" in req or "место" in req:
+            sc["scenes"][0]["shot"] = sc["scenes"][0].get("shot", "") + ", at night"
+        return {"reply": "Сделаю реплику смешнее в первой сцене", "script": sc, "music": None, "sub_mode": None, "fx": None}
+    if "repeats a trending dance" in sys:
+        return {"title": "Танцует как может", "top_text": "Когда включили твой трек", "caption": "Повторил тренд",
+                "hashtags": ["тренд", "танец"], "setting": "cozy living room with sofa"}
     if "IDEAS" in sys:
         return {"ideas": [{"idea": f"Тестовая идея {i}", "format": "dialog", "style": "pixar", "score": 9 - i, "why": "mock"} for i in range(6)]}
     if "FORMAT=meme" in sys:

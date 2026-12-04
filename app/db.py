@@ -68,6 +68,13 @@ CREATE TABLE IF NOT EXISTS video_stats (
   project_id INTEGER, platform TEXT, views INTEGER DEFAULT 0, likes INTEGER DEFAULT 0, comments INTEGER DEFAULT 0,
   shares INTEGER DEFAULT 0, updated REAL, UNIQUE(project_id, platform)
 );
+CREATE TABLE IF NOT EXISTS locations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, name TEXT, description TEXT, style TEXT, image TEXT, uses INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS series (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, name TEXT, premise TEXT, style TEXT, lang TEXT DEFAULT 'ru',
+  cast_ids TEXT DEFAULT '', location_id INTEGER DEFAULT 0, active INTEGER DEFAULT 1
+);
 CREATE TABLE IF NOT EXISTS refs (id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, path TEXT, analysis TEXT);
 CREATE TABLE IF NOT EXISTS music (
   id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, name TEXT, path TEXT, duration REAL DEFAULT 0

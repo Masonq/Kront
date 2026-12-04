@@ -20,14 +20,14 @@ const NAV = [
   ['/', 'Ролики', IconMovie],
   ['/calendar', 'Календарь', IconCalendarEvent],
   ['/new', 'Создать', IconPlus],
-  ['/cast', 'Труппа', IconUsers],
+  ['/cast', 'Студия', IconUsers],
   ['/autopilot', 'Автопилот', IconRobot],
 ]
 const SIDE = [
   ['/', 'Ролики', IconMovie],
   ['/new', 'Создать', IconPlus],
   ['/calendar', 'Календарь', IconCalendarEvent],
-  ['/cast', 'Труппа', IconUsers],
+  ['/cast', 'Студия', IconUsers],
   ['/autopilot', 'Автопилот', IconRobot],
   ['/stats', 'Статистика', IconChartBar],
   ['/channels', 'Каналы', IconBroadcast],

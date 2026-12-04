@@ -57,7 +57,13 @@ FORMATS = {
     "meme": {"label": "Мем-сцена", "note": "Одна смешная ситуация, подпись сверху"},
     "dialog": {"label": "Мультик-диалог", "note": "Анекдот в 4–8 сценах, герои говорят"},
     "fact": {"label": "Исторический факт", "note": "Рассказчик и сцены"},
+    "motion": {"label": "Повтори движение", "note": "Твой герой повторяет движение из видео-образца"},
 }
+
+# цены шагов в кредитах Kie (1 кредит ≈ $0.005)
+PRICES = {"talk_sec": {"480p": 3, "720p": 12}, "voice": 4, "music": 12, "sfx": 2, "llm": 1,
+          "motion_sec": {"720p": 6, "1080p": 9}}
+MOTION_MODELS = {"kling-2.6/motion-control": "Kling 2.6", "kling-3.0/motion-control": "Kling 3.0"}
 
 LANGS = {"ru": "Russian", "en": "English"}
 
@@ -135,6 +141,9 @@ DEFAULT_SETTINGS = {
     "autopilot_learn": "1",
     "autopilot_trends": "1",
     "fx_default": "on",
+    "fact_mode": "kenburns",
+    "motion_model": "kling-2.6/motion-control",
+    "autopilot_series": "1",
     "mock": "0",
     # бренд
     "brand_name": "",

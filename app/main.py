@@ -10,8 +10,8 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import autopilot, db, extras, kie, llm, pipeline, prompts, publish, render
-from .config import (FORMATS, IMAGE_MODELS, KIE_LLM_MODELS, RUBRICS, VOICE_INFO, LANGS, MEDIA_DIR, SECRET_KEYS, STYLES, VIDEO_MODELS, VOICES, WEB_DIST)
+from . import autopilot, db, extras, kie, llm, pipeline, prompts, publish, render, studio
+from .config import (MOTION_MODELS, FORMATS, IMAGE_MODELS, KIE_LLM_MODELS, RUBRICS, VOICE_INFO, LANGS, MEDIA_DIR, SECRET_KEYS, STYLES, VIDEO_MODELS, VOICES, WEB_DIST)
 
 
 @asynccontextmanager
@@ -111,7 +111,7 @@ async def meta():
             "voice_info": {k: {"label": v[0], "g": v[1]} for k, v in VOICE_INFO.items()},
             "voice_preview": "https://static.aiquickdraw.com/elevenlabs/voice/{id}.mp3",
             "rubrics": {k: {kk: v[kk] for kk in ("label", "format", "style", "note")} for k, v in RUBRICS.items()},
-            "langs": {"ru": "Русский", "en": "English"}}
+            "langs": {"ru": "Русский", "en": "English"}, "motion_models": MOTION_MODELS}
 
 
 # ---------- проекты ----------
@@ -161,6 +161,19 @@ async def create(body: dict):
     lang = body.get("lang") if body.get("lang") in LANGS else "ru"
     vm = body.get("video_model") if body.get("video_model") in VIDEO_MODELS else None
     opts = {k: body[k] for k in ("mat", "voice", "sub_mode", "rubric", "voices", "music", "fx") if k in body and body[k] not in (None, "")}
+    if body.get("location") and str(body["location"]).isdigit():
+        opts["location"] = int(body["location"])
+    if fmt == "fact" and body.get("fact_mode") in ("kenburns", "veo"):
+        opts["fact_mode"] = body["fact_mode"]
+    if fmt == "motion":
+        mv = str(body.get("motion_video") or "")
+        if not mv.startswith("/media/motion/"):
+            raise HTTPException(400, "Загрузи видео-образец движения")
+        opts.update({"motion_video": mv, "orientation": "image" if body.get("orientation") == "image" else "video",
+                     "motion_res": "1080p" if body.get("motion_res") == "1080p" else "720p",
+                     "look": (body.get("look") or "").strip()[:400]})
+        opts.setdefault("music", "off")
+        opts.setdefault("sub_mode", "none")
     if body.get("ref_id"):
         r = db.q1("SELECT analysis FROM refs WHERE id=?", (int(body["ref_id"]),))
         if r:
@@ -172,8 +185,10 @@ async def create(body: dict):
                 opts["sub_mode"] = a["subtitles"]
     opts["quality"] = body.get("quality") if body.get("quality") in ("draft", "final") else db.get_setting("default_quality")
     opts["cast"] = [int(x) for x in (body.get("cast") or []) if str(x).isdigit()][:3]
+    if opts.get("location"):
+        db.ex("UPDATE locations SET uses=uses+1 WHERE id=?", (opts["location"],))
     pid = pipeline.create_project(fmt, style, lang, (body.get("idea") or "").strip(), vm,
-                                  review_script=bool(body.get("review_script", True)),
+                                  review_script=bool(body.get("review_script", True)) and fmt != "motion",
                                   review_frames=bool(body.get("review_frames", False)),
                                   publish_auto=bool(body.get("publish_auto", False)), opts=opts)
     return {"id": pid}
@@ -186,7 +201,7 @@ async def get_project(pid: int):
         raise HTTPException(404)
     p["title"] = pipeline.nice_title(p["title"], p["script"], p["idea"]) if p["title"] else p["title"]
     card = _card(p)
-    card.update({"idea": p["idea"], "script": p["script"], "opts": {k: v for k, v in p["opts"].items() if k not in ("render_sig", "variants")},
+    card.update({"idea": p["idea"], "script": p["script"], "opts": {k: v for k, v in p["opts"].items() if k not in ("render_sig", "variants", "chat", "pending_edit")},
                  "review_script": bool(p["review_script"]), "review_frames": bool(p["review_frames"]),
                  "publish_auto": bool(p["publish_auto"])})
     card["assets"] = [{"kind": a["kind"], "key": a["key"], "status": a["status"], "url": pipeline.media_rel(a["path"]),
@@ -206,6 +221,18 @@ async def get_project(pid: int):
     n = len(p["script"].get("scenes", []))
     vm = VIDEO_MODELS.get(p["video_model"] or "veo3_fast", {"credits": 65})
     card["upgrade_usd"] = round(n * vm["credits"] * 0.005, 2)
+    card["scene_prices"] = studio.scene_prices(p) if p["script"].get("scenes") else {}
+    card["spend"] = studio.breakdown(pid)
+    card["chat"] = p["opts"].get("chat") or []
+    card["pending_edit"] = {k: v for k, v in (p["opts"].get("pending_edit") or {}).items() if k != "script"} or None
+    card["aspects"] = {k: v for k, v in (p["opts"].get("aspects") or {}).items()
+                       if v and (MEDIA_DIR / v.split("/media/", 1)[-1]).exists()}
+    card["fact_mode"] = pipeline.fact_mode(p) if p["format"] == "fact" else None
+    card["key_scenes"] = sorted(pipeline.key_scenes(p["script"])) if p["format"] == "fact" else []
+    ser = studio.series(p["opts"].get("series"))
+    card["series"] = {"id": ser["id"], "name": ser["name"], "n": len(studio.episodes(ser["id"], before=pid)) + 1} if ser else None
+    loc = studio.location(p["opts"].get("location"))
+    card["location"] = {"id": loc["id"], "name": loc["name"]} if loc else None
     card["events"] = db.q("SELECT ts, level, text FROM events WHERE project_id=? ORDER BY id DESC LIMIT 60", (pid,))
     card["pubs"] = publish.status(pid)
     card["running"] = pid in pipeline._running
@@ -451,7 +478,7 @@ async def cast_create(body: dict):
         look = tr.get("look") or look
     model = db.get_setting("image_model") or "nano-banana-pro"
     tid = await kie.create_task(model, {"prompt": prompts.character_prompt(style, {"look": look}), "image_input": [],
-                                        "aspect_ratio": "1:1", "output_format": "png", "resolution": "1K"})
+                                        "aspect_ratio": "16:9", "output_format": "png", "resolution": "1K"})
     urls, cr = await kie.poll(tid, 600)
     d = MEDIA_DIR / "cast"
     d.mkdir(exist_ok=True)
@@ -476,6 +503,182 @@ async def cast_edit(cid: int, body: dict):
 async def cast_del(cid: int):
     db.ex("DELETE FROM cast_members WHERE id=?", (cid,))
     return {"ok": True}
+
+
+# ---------- режиссёр, правка словами, форматы ----------
+@app.post("/api/projects/{pid}/director")
+async def director(pid: int, body: dict):
+    msg = (body.get("message") or "").strip()
+    if not msg:
+        raise HTTPException(400, "Напиши, что поменять")
+    if pid in pipeline._running:
+        raise HTTPException(409, "Ролик сейчас генерируется — дождись паузы")
+    try:
+        return await studio.director(pid, msg, body.get("scene") or None)
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/projects/{pid}/director/apply")
+async def director_apply(pid: int):
+    try:
+        return studio.apply_edit(pid)
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/projects/{pid}/director/cancel")
+async def director_cancel(pid: int):
+    studio.cancel_edit(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/director/clear")
+async def director_clear(pid: int):
+    p = db.project(pid)
+    opts = p["opts"]
+    opts.pop("chat", None)
+    opts.pop("pending_edit", None)
+    db.update_project(pid, opts=opts)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/reframe")
+async def reframe(pid: int, body: dict):
+    ratio = body.get("ratio") if body.get("ratio") in ("16:9", "1:1") else "16:9"
+    try:
+        return {"url": await studio.reframe(pid, ratio)}
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/projects/{pid}/fact_mode")
+async def set_fact_mode(pid: int, body: dict):
+    p = db.project(pid)
+    mode = "veo" if body.get("mode") == "veo" else "kenburns"
+    opts = p["opts"]
+    opts["fact_mode"] = mode
+    db.update_project(pid, opts=opts)
+    if p["status"] in ("done", "failed", "stopped") and pid not in pipeline._running:
+        pipeline.kick(pid)
+    return {"ok": True}
+
+
+@app.post("/api/motion/upload")
+async def motion_upload(file: UploadFile):
+    data = await file.read()
+    if len(data) > 100 * 1024 * 1024:
+        raise HTTPException(400, "Видео больше 100 МБ")
+    d = MEDIA_DIR / "motion"
+    d.mkdir(exist_ok=True)
+    raw = d / f"raw_{int(time.time())}{Path(file.filename or 'v.mp4').suffix or '.mp4'}"
+    raw.write_bytes(data)
+    dur = render.duration(raw)
+    if dur < 3:
+        raw.unlink(missing_ok=True)
+        raise HTTPException(400, "Видео короче 3 секунд")
+    dst = d / f"motion_{int(time.time())}.mp4"
+    try:
+        await asyncio.to_thread(render.run, ["ffmpeg", "-y", "-v", "error", "-i", str(raw), "-t", "30",
+                                             "-vf", "scale='min(1080,iw)':-2,fps=30", "-c:v", "libx264", "-preset", "veryfast",
+                                             "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", str(dst)])
+    finally:
+        raw.unlink(missing_ok=True)
+    cov = dst.with_suffix(".jpg")
+    render.run(["ffmpeg", "-y", "-v", "error", "-ss", "0.5", "-i", str(dst), "-frames:v", "1", "-vf", "scale=360:-2", str(cov)])
+    secs = round(min(30.0, render.duration(dst)), 1)
+    return {"video": pipeline.media_rel(dst), "cover": pipeline.media_rel(cov), "seconds": secs}
+
+
+# ---------- локации ----------
+@app.get("/api/locations")
+async def locations_list():
+    return db.q("SELECT * FROM locations ORDER BY uses DESC, id DESC")
+
+
+@app.post("/api/locations")
+async def location_create(body: dict):
+    desc = (body.get("description") or "").strip()
+    if not desc:
+        raise HTTPException(400, "Опиши место")
+    style = body.get("style") if body.get("style") in STYLES else "pixar"
+    return {"id": await studio.create_location((body.get("name") or "").strip(), desc, style)}
+
+
+@app.post("/api/projects/{pid}/to_location")
+async def to_location(pid: int, body: dict):
+    try:
+        return {"id": studio.location_from_project(pid, (body.get("name") or "").strip())}
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.put("/api/locations/{lid}")
+async def location_edit(lid: int, body: dict):
+    for k in ("name", "description"):
+        if k in body:
+            db.ex(f"UPDATE locations SET {k}=? WHERE id=?", (str(body[k]), lid))
+    return {"ok": True}
+
+
+@app.delete("/api/locations/{lid}")
+async def location_del(lid: int):
+    db.ex("DELETE FROM locations WHERE id=?", (lid,))
+    return {"ok": True}
+
+
+# ---------- сериалы ----------
+@app.get("/api/series")
+async def series_list():
+    out = []
+    for s in db.q("SELECT * FROM series ORDER BY id DESC"):
+        eps = studio.episodes(s["id"])
+        s["episodes"] = eps[-12:][::-1]
+        s["count"] = len(eps)
+        out.append(s)
+    return out
+
+
+@app.post("/api/series")
+async def series_create(body: dict):
+    name = (body.get("name") or "").strip()
+    premise = (body.get("premise") or "").strip()
+    if not name or not premise:
+        raise HTTPException(400, "Нужны название и завязка сериала")
+    style = body.get("style") if body.get("style") in STYLES else "pixar"
+    lang = body.get("lang") if body.get("lang") in LANGS else "ru"
+    cast = ",".join(str(int(x)) for x in (body.get("cast") or []) if str(x).isdigit())
+    loc = int(body["location"]) if str(body.get("location") or "").isdigit() else 0
+    sid = db.ex("INSERT INTO series(created,name,premise,style,lang,cast_ids,location_id,active) VALUES(?,?,?,?,?,?,?,1)",
+                (time.time(), name, premise, style, lang, cast, loc))
+    return {"id": sid}
+
+
+@app.put("/api/series/{sid}")
+async def series_edit(sid: int, body: dict):
+    for k in ("name", "premise"):
+        if k in body:
+            db.ex(f"UPDATE series SET {k}=? WHERE id=?", (str(body[k]), sid))
+    if "active" in body:
+        db.ex("UPDATE series SET active=? WHERE id=?", (int(bool(body["active"])), sid))
+    return {"ok": True}
+
+
+@app.delete("/api/series/{sid}")
+async def series_del(sid: int):
+    db.ex("DELETE FROM series WHERE id=?", (sid,))
+    return {"ok": True}
+
+
+@app.post("/api/series/{sid}/next")
+async def series_next(sid: int, body: dict):
+    try:
+        pid = studio.next_episode(sid, (body.get("idea") or "").strip(),
+                                  body.get("quality") if body.get("quality") in ("draft", "final") else None,
+                                  review=bool(body.get("review_script", True)))
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+    return {"id": pid}
 
 
 # ---------- музыка ----------

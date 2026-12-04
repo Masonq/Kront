@@ -40,7 +40,7 @@ export const STAGES = [
   ['done', 'Готово'],
 ]
 
-export const FORMAT_LABEL = { meme: 'Мем-сцена', dialog: 'Мультик-диалог', fact: 'Исторический факт' }
+export const FORMAT_LABEL = { meme: 'Мем-сцена', dialog: 'Мультик-диалог', fact: 'Исторический факт', motion: 'Повтори движение' }
 export const STYLE_LABEL = { photo: 'Фотореализм', pixar: '3D-мультфильм', cartoon2d: '2D-мультик' }
 
 export const usd = (v) => (v == null ? '—' : `$${Number(v).toFixed(2)}`)

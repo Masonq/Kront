@@ -332,3 +332,32 @@ def concat_audio(parts, dst):
         fc.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{ln:.3f}[a{i}]")
     fc.append("".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[out]")
     run(["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(fc), "-map", "[out]", str(dst)])
+
+
+def kenburns(img, dst, secs, variant=0):
+    """Картинка с движением: плавный наезд/панорама по кадру — локально и бесплатно."""
+    n = max(2, int(secs * FPS))
+    moves = [
+        ("1+0.14*on/{n}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),          # наезд в центр
+        ("1.14-0.14*on/{n}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),       # отъезд
+        ("1.12", "(iw-iw/zoom)*on/{n}", "ih/2-(ih/zoom/2)"),                # панорама вправо
+        ("1.12", "(iw-iw/zoom)*(1-on/{n})", "ih/2-(ih/zoom/2)"),            # панорама влево
+        ("1+0.1*on/{n}", "iw/2-(iw/zoom/2)", "(ih-ih/zoom)*(1-on/{n})"),     # наезд снизу вверх
+    ]
+    z, x, y = [m.replace("{n}", str(n)) for m in moves[variant % len(moves)]]
+    vf = (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2},"
+          f"zoompan=z='{z}':x='{x}':y='{y}':d={n}:s={W}x{H}:fps={FPS},setsar=1,format=yuv420p")
+    run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", str(img), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+         "-vf", vf, "-t", f"{secs:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac",
+         "-shortest", str(dst)])
+    return dst
+
+
+def reframe(src, dst, ratio):
+    """Версия 16:9 или 1:1 из готового вертикального ролика: размытый фон + исходник по центру, без новой генерации."""
+    w, h = {"16:9": (1920, 1080), "1:1": (1080, 1080)}[ratio]
+    fc = (f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=28:2,eq=brightness=-0.08[bg];"
+          f"[0:v]scale=-2:{h}[fg];[bg][fg]overlay=(W-w)/2:0,setsar=1,format=yuv420p[v]")
+    run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-filter_complex", fc, "-map", "[v]", "-map", "0:a?",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "copy", "-movflags", "+faststart", str(dst)])
+    return dst
