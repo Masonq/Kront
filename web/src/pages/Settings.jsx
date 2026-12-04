@@ -60,17 +60,17 @@ export default function Settings({ onLogout }) {
       </Card>
 
       <Card title="Качество по умолчанию">
-        <Toggle value={s.auto_qa === '1'} onChange={(v) => set('auto_qa')(v ? '1' : '0')} label="ИИ-проверка кадров и видео" hint="Брак (текст в кадре, кривые лица) переделывается сам один раз — до дорогого оживления. ≈ 1 цент за проверку" />
+        <Toggle value={s.auto_qa === '1'} onChange={(v) => set('auto_qa')(v ? '1' : '0')} label="ИИ ищет брак в картинках и видео" hint="Лишний текст, кривые лица — переделывается сам один раз, до дорогого видео. ≈ 1 цент за проверку" />
         <Field label="Новые ролики">
           <Seg value={s.default_quality} onChange={set('default_quality')} options={[['draft', 'Черновик — дёшево'], ['final', 'Сразу финал']]} />
         </Field>
         <Field label="Голоса в диалогах">
-          <Seg value={s.dialog_voices} onChange={set('dialog_voices')} options={[['fixed', 'Постоянные'], ['veo', 'Голоса Veo']]} />
+          <Seg value={s.dialog_voices} onChange={set('dialog_voices')} options={[['fixed', 'Свои голоса'], ['veo', 'Озвучка ИИ-видео']]} />
         </Field>
         <Field label="Качество говорящих сцен">
           <Seg value={s.talk_resolution} onChange={set('talk_resolution')} options={[['480p', '480p · дешевле'], ['720p', '720p']]} />
         </Field>
-        <Toggle value={(s.fx_default || 'on') === 'on'} onChange={(v) => set('fx_default')(v ? 'on' : 'off')} label="Эффекты в новых роликах" hint="Наезд камеры на панчлайне, смена планов, звуки. Выключаются в каждом ролике бесплатно" />
+        <Toggle value={(s.fx_default || 'on') === 'on'} onChange={(v) => set('fx_default')(v ? 'on' : 'off')} label="Эффекты в новых роликах" hint="Камера приближается на смешном моменте, звуки. Выключаются в каждом ролике бесплатно" />
         <Field label="Исторические факты" hint="Картинки с движением: видео только в 2 главных сценах, остальное — плавные наезды. В 3–4 раза дешевле">
           <Seg value={s.fact_mode || 'kenburns'} onChange={set('fact_mode')} options={[['kenburns', 'Картинки с движением'], ['veo', 'Всё видео']]} />
         </Field>

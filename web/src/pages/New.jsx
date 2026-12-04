@@ -159,9 +159,9 @@ export default function NewVideo() {
 
   return (
     <div className="page narrow">
-      <div className="page-head"><div><h1>Новый ролик</h1><div className="hint">Выбери формат и стиль — остальное сделает студия</div></div></div>
+      <div className="page-head"><div><h1>Новый ролик</h1><div className="hint">Выбери, что снимаем и как это выглядит. Дальше всё сделает ИИ, а ты проверишь текст перед тратами</div></div></div>
 
-      <Card title="По образцу" sub="Файл или ссылка на Reels, TikTok, Shorts — сделаю свой ролик в том же формате, но с новой шуткой"
+      <Card title="По образцу" sub="Понравился чужой ролик? Дай файл или ссылку — сделаю свой в той же подаче, но с новой шуткой"
         right={<Btn small icon={IconUpload} busy={refBusy} onClick={() => refInput.current.click()}>{refBusy ? 'Разбираю…' : 'Загрузить'}</Btn>}>
         <input ref={refInput} type="file" accept="video/*" hidden onChange={uploadRef} />
         <UrlRow value={refUrl} onChange={setRefUrl} busy={refBusy} onGo={(u) => fromUrl('ref', u)} />
@@ -326,21 +326,21 @@ export default function NewVideo() {
         </Field>
       </Card>
 
-      {!motion && <Card title="Качество и звук">
+      {!motion && <Card title="Качество и звук" sub="Всё, кроме качества, можно поменять потом бесплатно">
         {f.format === 'fact' && (
           <Field label="Как оживлять сцены" hint={f.fact_mode === 'kenburns' ? 'Плавные наезды и панорамы по кадрам, настоящее видео — только для 2 главных сцен. В 3–4 раза дешевле' : 'Каждая сцена — настоящее видео Veo'}>
             <Seg value={f.fact_mode} onChange={set('fact_mode')} options={[['kenburns', 'Картинки с движением'], ['veo', 'Всё видео']]} />
           </Field>
         )}
-        <Field label="Качество" hint={draft ? 'Veo Lite 720p — примерно вдвое дешевле. Понравится — одной кнопкой переделаешь видео в хорошем качестве, кадры останутся' : 'Сразу финальное качество'}>
+        <Field label="Качество" hint={draft ? 'Вдвое дешевле, видео попроще. Понравится — одной кнопкой переделаешь в хорошем качестве, картинки и текст останутся' : 'Сразу хорошее качество'}>
           <Seg value={f.quality} onChange={set('quality')} options={[['draft', 'Черновик — дёшево'], ['final', 'Сразу финал']]} />
         </Field>
         {f.format === 'dialog' && (
-          <Field label="Голоса героев" hint={f.voices === 'fixed' ? 'У каждого героя свой постоянный голос, губы подгоняются под речь. Дешевле Veo' : 'Голос придумывает Veo в каждой сцене — больше движения, но голос может меняться'}>
-            <Seg value={f.voices} onChange={set('voices')} options={[['fixed', 'Постоянные'], ['veo', 'Голоса Veo']]} />
+          <Field label="Голоса героев" hint={f.voices === 'fixed' ? 'У каждого героя свой голос во всех сценах, губы двигаются под речь. Дешевле' : 'ИИ сам озвучивает каждую сцену — больше движения, но голос героя может меняться от сцены к сцене'}>
+            <Seg value={f.voices} onChange={set('voices')} options={[['fixed', 'Свои голоса'], ['veo', 'Озвучка ИИ-видео']]} />
           </Field>
         )}
-        <Field label="Музыка" hint="Под речью музыка автоматически тише. Выключить можно потом бесплатно">
+        <Field label="Музыка" hint="Когда герои говорят, музыка сама становится тише">
           <select className="input" value={f.music} onChange={(e) => set('music')(e.target.value)}>
             <option value="ai">ИИ-трек под настроение · $0.06</option>
             {music.map((m) => <option key={m.id} value={`lib:${m.id}`}>Моя библиотека: {m.name}</option>)}
@@ -350,7 +350,7 @@ export default function NewVideo() {
       </Card>}
 
       {!draft && !motion && (
-        <Card title="Модель видео" sub={f.format === 'dialog' && f.voices === 'fixed' ? 'Для сцен без реплик — говорящие сцены делает модель липсинка' : 'Можно менять для каждого ролика'}>
+        <Card title="Чем оживлять" sub={f.format === 'dialog' && f.voices === 'fixed' ? 'Чем оживляем сцены без реплик. Говорящие сцены делаются отдельно, со своими голосами' : 'Чем картинки превращаются в видео. Дороже — красивее'}>
           <div className="models">
             {meta && Object.entries(meta.video_models).map(([k, m]) => (
               <button key={k} className={`model ${f.video_model === k ? 'on' : ''}`} onClick={() => set('video_model')(k)}>
@@ -362,12 +362,12 @@ export default function NewVideo() {
         </Card>
       )}
 
-      <Card title="Как делать">
-        {!motion && <Toggle value={f.review_script} onChange={set('review_script')} label="Показать сценарий перед генерацией" hint="Поправишь реплики до трат на картинки и видео" />}
-        <Toggle value={f.review_frames} onChange={set('review_frames')} label="Проверить кадры перед оживлением" hint={motion ? 'Посмотришь позу героя до оживления' : 'ИИ и так проверяет каждый кадр, но можно посмотреть и самому'} />
-        <Toggle value={f.publish_auto} onChange={set('publish_auto')} label="Сразу опубликовать, когда будет готов" hint="Во все подключённые каналы" />
+      <Card title="Как делать" sub="Где остановиться и показать тебе">
+        {!motion && <Toggle value={f.review_script} onChange={set('review_script')} label="Показать текст перед тем, как рисовать" hint="Поправишь реплики, пока потрачены только центы" />}
+        <Toggle value={f.review_frames} onChange={set('review_frames')} label="Показать картинки перед оживлением" hint={motion ? 'Посмотришь позу героя до оживления' : 'ИИ и так ищет брак, но можно посмотреть самому — видео дороже картинок'} />
+        <Toggle value={f.publish_auto} onChange={set('publish_auto')} label="Сразу выложить, когда будет готов" hint="Во все подключённые каналы" />
         {!motion && (
-          <Field label="Мат" hint={f.mat === 'must' ? 'Герои ругаются как в жизни, особенно в панчлайне. В диалогах — свои голоса героев: Veo может отказать в озвучке мата. Соцсети могут урезать охват' : f.mat ? 'Только если усиливает шутку. Соцсети могут урезать охват' : 'Чисто — максимальный охват'}>
+          <Field label="Мат" hint={f.mat === 'must' ? 'Герои ругаются как в жизни, особенно в панчлайне. В диалогах будут свои голоса героев — ИИ-видео часто отказывается озвучивать мат. Соцсети могут урезать охват' : f.mat ? 'Только если усиливает шутку. Соцсети могут урезать охват' : 'Чисто — максимальный охват'}>
             <Seg value={f.mat === 'must' ? 'must' : f.mat ? 'ok' : 'no'} onChange={(v) => setF((x) => ({ ...x, mat: v === 'must' ? 'must' : v === 'ok', voices: v === 'must' ? 'fixed' : x.voices }))} options={[['no', 'Без мата'], ['ok', 'Можно'], ['must', 'Нужен мат']]} />
           </Field>
         )}
