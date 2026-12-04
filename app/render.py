@@ -93,6 +93,14 @@ def normalize(src, dst, start=0.0, end=None, target=None, mute=False, zoom=None)
 _whisper = None
 
 
+def audio16k(path):
+    """Звук 16 кГц моно для распознавания речи — через ffmpeg (не зависит от версии PyAV)."""
+    import numpy as np
+    p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
+                       capture_output=True, timeout=300)
+    return np.frombuffer(p.stdout, dtype=np.int16).astype("float32") / 32768.0
+
+
 def _whisper_model():
     global _whisper
     if _whisper is None:
@@ -117,7 +125,7 @@ def word_times(text, audio_path, span, lang):
     m = _whisper_model()
     if m:
         try:
-            segs, _ = m.transcribe(str(audio_path), language=lang, word_timestamps=True, vad_filter=False)
+            segs, _ = m.transcribe(audio16k(audio_path), language=lang, word_timestamps=True, vad_filter=False)
             rec = [(w.word.strip(), w.start, w.end) for s in segs for w in (s.words or [])]
             if rec:
                 sm = difflib.SequenceMatcher(a=[_norm(w) for w in words], b=[_norm(r[0]) for r in rec], autojunk=False)

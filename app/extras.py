@@ -327,11 +327,17 @@ async def analyze_reference(path):
     m = render._whisper_model()
     if m and render.has_audio(path):
         try:
-            segs, _ = await asyncio.to_thread(lambda: list(m.transcribe(str(path), vad_filter=True)[0]))
+            segs = await asyncio.to_thread(lambda: list(m.transcribe(render.audio16k(path), vad_filter=True)[0]))
             transcript = " ".join(f"[{s.start:.1f}-{s.end:.1f}s] {s.text.strip()}" for s in segs)[:1800]
         except Exception:
             transcript = ""
+    loud = False
+    if not transcript and render.has_audio(path):
+        loud = not render.is_silent(path)
     facts = {"duration": round(dur, 1), "cuts": cuts, "frame_times": times}
+    if loud:
+        transcript = ("(automatic transcript unavailable, but the video HAS sound — judge speech from on-screen captions, "
+                      "open mouths and context)")
     res = await llm.chat(prompts.reference_messages(media_url(sheet), transcript, facts), None, "reference", json_mode=True)
     res["transcript"] = transcript
     res["sheet"] = media_rel(sheet)

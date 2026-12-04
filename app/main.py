@@ -160,7 +160,7 @@ def _ref_rule(a, take=None, note=""):
     parts = []
     if "format" in take:
         parts.append("Follow the reference PRESENTATION: " + (a.get("rule") or ""))
-        dur = float(a.get("duration") or 0)
+        dur = min(60.0, float(a.get("duration") or 0))
         if dur:
             n = max(1, int(-(-dur // 8)))
             beats = "; ".join(f"{x.get('t')}s: {x.get('what')}" for x in (a.get("beats") or []) if isinstance(x, dict))
@@ -174,6 +174,8 @@ def _ref_rule(a, take=None, note=""):
                 + (f"Keep the same beat timing, new content: {beats}. " if beats else "")
                 + f"Delivery: speech={a.get('speech') or 'none'}; audio: {a.get('audio') or 'as in reference'}.")
     if "humor" in take:
+        if a.get("transcript") and "unavailable" not in a["transcript"]:
+            parts.append("Reference speech (for rhythm and tone only, never copy lines): " + a["transcript"][:600])
         parts.append("Use the same humor mechanics (why it works: " + (a.get("why_works") or "") + ").")
     else:
         parts.append("Use a different kind of joke than the reference.")

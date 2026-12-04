@@ -183,7 +183,7 @@ export default function NewVideo() {
               {ref.why_works && <span className="hint">Почему заходит: {ref.why_works}</span>}
               {ref.duration > 0 && (
                 <span className="series-meta">
-                  <span className="chip-mini">≈ {Math.round(ref.duration)} с</span>
+                  <span className="chip-mini">≈ {Math.round(ref.duration)} с{ref.duration > 62 ? ' → сделаю 60 с' : ''}</span>
                   <span className="chip-mini">{ref.shots > 1 ? `${ref.shots} плана` : 'один план'}</span>
                   <span className="chip-mini">{({ none: 'без речи', dialog: 'диалог', narration: 'рассказчик', voiceover: 'голос за кадром' })[ref.speech] || 'без речи'}</span>
                 </span>
