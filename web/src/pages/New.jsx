@@ -98,6 +98,15 @@ export default function NewVideo() {
     } catch (x) { toast(x.message, 'err') }
     setMotionBusy(false)
   }
+  const delRef = async (r) => {
+    try {
+      await api(`/refs/${r.id}`, { method: 'DELETE' })
+      setRefs((x) => x.filter((i) => i.id !== r.id))
+      if (ref?.id === r.id) setRef(null)
+      if (f.ref_id === r.id) setF((x) => ({ ...x, ref_id: undefined }))
+      toast('Образец удалён')
+    } catch (e) { toast(e.message, 'err') }
+  }
   const useRef_ = (r) => {
     setF((x) => ({ ...x, ref_id: r.id, format: r.format, style: r.style, idea: '', rubric: '', ref_take: x.ref_take || ['format', 'humor', 'caption'], ref_note: '' }))
     setRef(null)
@@ -191,15 +200,22 @@ export default function NewVideo() {
               {ref.structure_ru && <span className="hint">Подача: {ref.structure_ru}</span>}
               <span className="hint">{({ meme: 'Мем-сцена', dialog: 'Мультик-диалог', fact: 'Факт' })[ref.format]} · {({ photo: 'Фотореализм', pixar: '3D-мульт', cartoon2d: '2D-мульт' })[ref.style]}</span>
               <Btn kind="primary" icon={IconSparkles} onClick={() => useRef_(ref)}>Взять за образец</Btn>
+              <div className="row-gap">
+                <Btn small onClick={() => setRef(null)}>Назад к списку</Btn>
+                <Btn small kind="ghost danger" icon={IconX} onClick={() => delRef(ref)}>Удалить</Btn>
+              </div>
             </div>
           </div>
         )}
         {!ref && refs.length > 0 && (
           <div className="ref-list">
-            {refs.slice(0, 6).map((r) => (
-              <button key={r.id} className={`ref-chip ${f.ref_id === r.id ? 'on' : ''}`} onClick={() => setRef(r)}>
-                {r.sheet && <img src={r.sheet} alt="" />}<span>{r.summary?.slice(0, 60)}</span>
-              </button>
+            {refs.slice(0, 8).map((r) => (
+              <div key={r.id} className="ref-item">
+                <button className={`ref-chip ${f.ref_id === r.id ? 'on' : ''}`} onClick={() => setRef(r)}>
+                  {r.sheet && <img src={r.sheet} alt="" />}<span>{r.summary}</span>
+                </button>
+                <button className="ref-del" onClick={() => delRef(r)} aria-label="Удалить образец" title="Удалить образец"><IconX size={15} stroke={2.4} /></button>
+              </div>
             ))}
           </div>
         )}

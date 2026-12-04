@@ -768,3 +768,9 @@ img.sheet { width: 400% !important; height: auto !important; max-width: none; ob
 .url-row .btn { flex: none; }
 .busy-hint { margin: -4px 0 12px; }
 .ref-take { margin-top: 12px; display: flex; flex-direction: column; } .ref-take .link-btn { align-self: flex-start; text-align: left; line-height: 1.35; }
+.ref-list { padding-top: 2px; }
+.ref-item { position: relative; flex: none; display: flex; }
+.ref-item .ref-chip { width: 150px; }
+.ref-chip span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ref-del { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: rgba(11, 11, 16, 0.78); color: #fff; border: 1px solid var(--line2); backdrop-filter: blur(6px); }
+.ref-del:hover { background: var(--red); border-color: var(--red); }
