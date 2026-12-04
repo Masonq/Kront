@@ -52,6 +52,7 @@ export default function NewVideo() {
       if (kind === 'ref') {
         const r = await waitJob(post('/refs/url', { url }))
         setRef(r); setRefs((x) => [r, ...x]); setRefUrl('')
+        if (r.failed) toast('Видео скачал, но ИИ Kie сейчас сбоит. Нажми «Разобрать заново» через минуту — скачивать снова не нужно', 'err')
       } else {
         const r = await waitJob(post('/motion/url', { url }))
         setF((x) => ({ ...x, motion_video: r.video, motion_cover: r.cover, motion_secs: r.seconds })); setMotionUrl('')
@@ -85,6 +86,7 @@ export default function NewVideo() {
       const r = await waitJob(api('/refs', { method: 'POST', body: fd }))
       setRef(r)
       setRefs((x) => [r, ...x])
+      if (r.failed) toast('Видео загружено, но ИИ Kie сейчас сбоит. Нажми «Разобрать заново» через минуту', 'err')
     } catch (x) { toast(x.message, 'err') }
     setRefBusy(false)
   }
@@ -203,9 +205,9 @@ export default function NewVideo() {
               )}
               {ref.structure_ru && <span className="hint">Подача: {ref.structure_ru}</span>}
               {ref.transcript && !ref.transcript.includes('unavailable') && <span className="hint">Что говорят: {ref.transcript.replace(/\[[^\]]*\]\s*/g, '').slice(0, 160)}…</span>}
-              {ref.v !== 3 && <OldRef r={ref} onDone={(nr) => { setRef(nr); setRefs((x) => x.map((i) => (i.id === nr.id ? nr : i))) }} />}
+              {ref.v !== 3 && !ref.failed && <OldRef r={ref} onDone={(nr) => { setRef(nr); setRefs((x) => x.map((i) => (i.id === nr.id ? nr : i))) }} />}
               <span className="hint">{({ meme: 'Мем-сцена', dialog: 'Мультик-диалог', fact: 'Факт' })[ref.format]} · {({ photo: 'Фотореализм', pixar: '3D-мульт', cartoon2d: '2D-мульт' })[ref.style]}</span>
-              <Btn kind="primary" icon={IconSparkles} onClick={() => useRef_(ref)}>Взять за образец</Btn>
+              {ref.failed ? <OldRef r={ref} failed onDone={(nr) => { setRef(nr); setRefs((x) => x.map((i) => (i.id === nr.id ? nr : i))) }} /> : <Btn kind="primary" icon={IconSparkles} onClick={() => useRef_(ref)}>Взять за образец</Btn>}
               <div className="row-gap">
                 <Btn small onClick={() => setRef(null)}>Назад к списку</Btn>
                 <Btn small kind="ghost danger" icon={IconX} onClick={() => delRef(ref)}>Удалить</Btn>
@@ -460,18 +462,18 @@ function UrlRow({ value, onChange, busy, onGo }) {
   )
 }
 
-function OldRef({ r, onDone }) {
+function OldRef({ r, onDone, failed }) {
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const go = async () => {
     setBusy(true)
-    try { const nr = await waitJob(post(`/refs/${r.id}/reanalyze`)); onDone(nr); toast('Разобрал заново — теперь с речью') } catch (e) { toast(e.message, 'err') }
+    try { const nr = await waitJob(post(`/refs/${r.id}/reanalyze`)); onDone(nr); toast(nr.failed ? 'Kie всё ещё сбоит — попробуй чуть позже' : 'Разобрал заново', nr.failed ? 'err' : undefined) } catch (e) { toast(e.message, 'err') }
     setBusy(false)
   }
   return (
     <div className="qa-note old-ref">
       <IconAlertTriangle size={14} />
-      <span>Этот образец разобран старой версией — речь и диалог могли не распознаться, поэтому идеи выходят без реплик.</span>
+      <span>{failed ? 'Видео сохранено, но ИИ не смог его разобрать — у Kie был сбой. Попробуй ещё раз.' : 'Этот образец разобран старой версией — речь и диалог могли не распознаться, поэтому идеи выходят без реплик.'}</span>
       <Btn small kind="primary" icon={IconRefresh} busy={busy} onClick={go}>{busy ? 'Разбираю…' : 'Разобрать заново'}</Btn>
     </div>
   )

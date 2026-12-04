@@ -385,7 +385,18 @@ async def analyze_reference(path, replace_id=None):
     if loud:
         transcript = ("(automatic transcript unavailable, but the video HAS sound — judge speech from on-screen captions, "
                       "open mouths and context)")
-    res = await llm.chat(prompts.reference_messages(media_url(sheet), transcript, facts), None, "reference", json_mode=True)
+    try:
+        res = await llm.chat(prompts.reference_messages(media_url(sheet), transcript, facts), None, "reference", json_mode=True)
+    except Exception as err:
+        # видео уже скачано и кадры сняты — сохраняем образец, чтобы потом «Разобрать заново» без повторного скачивания
+        res = {"summary": "Не разобран: " + str(err)[:160], "failed": True, "format": "dialog", "style": "pixar"}
+        res.update({"transcript": transcript, "sheet": media_rel(sheet), "duration": round(dur, 1), "v": 0})
+        if replace_id:
+            db.ex("UPDATE refs SET analysis=? WHERE id=?", (json.dumps(res, ensure_ascii=False), replace_id))
+            res["id"] = replace_id
+        else:
+            res["id"] = db.ex("INSERT INTO refs(created,path,analysis) VALUES(?,?,?)", (time.time(), str(path), json.dumps(res, ensure_ascii=False)))
+        return res
     res["transcript"] = transcript
     res["sheet"] = media_rel(sheet)
     res["duration"] = round(dur, 1)

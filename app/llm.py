@@ -13,15 +13,26 @@ class LLMError(Exception):
 
 async def _kie_chat(messages, pid, what, json_mode, effort="high"):
     first = db.get_setting("kie_llm_model") or "gemini-3.1-pro"
+    import asyncio
     errs = []
-    for model in [first] + [m for m in ("gemini-3.1-pro", "gemini-3-pro", "gpt-5-2") if m != first]:
-        try:
-            return await _kie_chat_one(model, messages, pid, what, json_mode, effort)
-        except LLMError as e:
-            errs.append(str(e))
-            if "ключ" in str(e) or " 401" in str(e) or "credit" in str(e).lower() or "balance" in str(e).lower():
-                break
-    raise LLMError(" | ".join(errs)[:400])
+    models = [first] + [m for m in ("gemini-3.1-pro", "gemini-3-pro", "gpt-5-2", "claude-opus-4-5") if m != first]
+    for attempt in range(2):
+        for model in models:
+            try:
+                return await _kie_chat_one(model, messages, pid, what, json_mode, effort)
+            except LLMError as e:
+                errs.append(str(e))
+                if "ключ" in str(e) or " 401" in str(e) or "credit" in str(e).lower() or "balance" in str(e).lower():
+                    raise LLMError(str(e))
+        await asyncio.sleep(4)
+    raise LLMError(human(errs))
+
+
+def human(errs):
+    t = " ".join(errs).lower()
+    if "internal error" in t or "server exception" in t or " 50" in t or "timeout" in t:
+        return "ИИ-сервис Kie сейчас сбоит (ошибка на их стороне). Попробуй через пару минут — деньги за это не списались"
+    return " | ".join(errs)[:400]
 
 
 async def _kie_chat_one(model, messages, pid, what, json_mode, effort):
@@ -36,7 +47,10 @@ async def _kie_chat_one(model, messages, pid, what, json_mode, effort):
     last = ""
     async with httpx.AsyncClient(timeout=300) as c:
         for u in urls:
-            r = await c.post(u, json=body, headers=h)
+            try:
+                r = await c.post(u, json=body, headers=h)
+            except httpx.HTTPError as e:
+                raise LLMError(f"Kie {model}: timeout/сеть {e.__class__.__name__}")
             if r.status_code == 404:
                 last = f"Kie {model}: 404"
                 continue
