@@ -109,6 +109,16 @@ def stopped(pid):
 async def _kie_asset(p, kind, key, model, inp, ext, prompt_sig):
     pid = p["id"]
     a = db.ensure_asset(pid, kind, key, prompt_sig)
+    if a["meta"].get("kb"):
+        meta = a["meta"]
+        old = meta.pop("veo_path", "")
+        sig_old = meta.pop("veo_sig", "")
+        meta.pop("kb", None)
+        if old and sig_old == prompt_sig and Path(old).exists():
+            db.update_asset(a["id"], status="done", path=old, prompt=prompt_sig, meta=meta)
+            return old
+        db.update_asset(a["id"], status="pending", task_id="", path="", prompt=prompt_sig, attempts=0, error="", meta=meta)
+        a = db.asset(pid, kind, key)
     # старые записи (до v2) просто переподписываем — без новой генерации
     if a["status"] == "done" and not a["prompt"].startswith("v2:") and a["prompt"] != "":
         db.update_asset(a["id"], prompt=prompt_sig)
@@ -483,6 +493,12 @@ async def _pipeline(pid):
             mfile = MEDIA_DIR / mv.split("/media/", 1)[1] if "/media/" in mv else None
             if not mfile or not mfile.exists():
                 raise RuntimeError("Нет видео-образца движения")
+            if (p["opts"].get("orientation") or "video") == "image" and render.duration(mfile) > 10.2:
+                short = mfile.with_name(mfile.stem + "_10s.mp4")
+                if not short.exists():
+                    await asyncio.to_thread(render.run, ["ffmpeg", "-y", "-v", "error", "-i", str(mfile), "-t", "10",
+                                                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", str(short)])
+                mfile = short
             model = db.get_setting("motion_model") or "kling-2.6/motion-control"
             res = "720p" if quality(p) == "draft" else (p["opts"].get("motion_res") or "720p")
             inp = (model, {"prompt": prompts.motion_prompt(style, sc), "input_urls": [url], "video_urls": [public_url(p, mfile)],
@@ -573,13 +589,17 @@ def key_scenes(sc):
 
 def _kb_clip(p, s, frame, voice, idx):
     secs = round(max(3.0, (render.duration(voice) if voice else 3.5) + 0.8), 1)
-    dst = pdir(p) / f"kb_{s['id']}_{Path(frame).stem[-10:]}_{secs}_{idx % 5}.mp4"
+    a = db.ensure_asset(p["id"], "clip", s["id"])
+    meta = a["meta"]
+    var = (idx + int(meta.get("kb_var") or 0)) % 5
+    dst = pdir(p) / f"kb_{s['id']}_{Path(frame).stem[-10:]}_{secs}_{var}.mp4"
     if not dst.exists():
         for old in pdir(p).glob(f"kb_{s['id']}_*.mp4"):
             old.unlink(missing_ok=True)
-        render.kenburns(frame, dst, secs, idx)
-    a = db.ensure_asset(p["id"], "clip", s["id"])
-    meta = a["meta"]
+        render.kenburns(frame, dst, secs, var)
+    # готовое видео Veo не выбрасываем — при возврате в режим «всё видео» вернём его бесплатно
+    if not meta.get("kb") and a["status"] == "done" and a["path"] and Path(a["path"]).exists() and a["prompt"].startswith("v2:"):
+        meta["veo_path"], meta["veo_sig"] = a["path"], a["prompt"]
     meta.update({"kb": 1, "duration": secs})
     db.update_asset(a["id"], status="done", path=str(dst), prompt="kb:" + dst.name, task_id="", error="", meta=meta)
     return str(dst)
@@ -859,7 +879,14 @@ def regenerate(pid, kind, key, prompt_extra=None):
     """Переделать один элемент. Остальное не трогаем — деньги не тратятся повторно."""
     a = db.asset(pid, kind, key)
     if a and kind == "clip" and a["meta"].get("kb"):
+        # «картинка с движением»: бесплатно, просто другой вариант движения
         Path(a["path"] or "/nonexistent").unlink(missing_ok=True)
+        meta = a["meta"]
+        meta["kb_var"] = int(meta.get("kb_var") or 0) + 1
+        db.update_asset(a["id"], status="pending", path="", prompt="", meta=meta)
+        if db.project(pid)["status"] != "running":
+            kick(pid)
+        return
     if a:
         meta = a["meta"]
         for k in ("locked", "qa", "qa_path", "qa_regen"):
@@ -922,7 +949,8 @@ async def translate(pid, lang):
             c["voice_id"] = oc[c["id"]].get("voice_id", c["voice_id"])
             c["voice"] = oc[c["id"]].get("voice", "")
     new_sc["setting"], new_sc["music"], new_sc["audio"] = sc.get("setting", ""), sc.get("music", ""), sc.get("audio", "")
-    opts = {k: v for k, v in p["opts"].items() if k not in ("render_sig", "ok_frames", "published_auto", "trim")}
+    opts = {k: v for k, v in p["opts"].items() if k not in ("render_sig", "ok_frames", "published_auto", "trim", "series",
+                                                             "chat", "pending_edit", "aspects", "variants")}
     opts["ok_script"] = True
     opts["source"] = pid
     now = time.time()

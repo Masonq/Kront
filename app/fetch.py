@@ -14,6 +14,20 @@ class FetchError(Exception):
     pass
 
 
+class _Quiet:
+    def debug(self, msg):
+        pass
+
+    def info(self, msg):
+        pass
+
+    def warning(self, msg):
+        pass
+
+    def error(self, msg):
+        pass
+
+
 def _cookies():
     raw = (db.get_setting("ig_cookies") or "").strip()
     if not raw:
@@ -46,6 +60,7 @@ def _download(url, folder):
         "outtmpl": str(folder / f"{stem}.%(ext)s"), "format": "bv*[height<=1920]+ba/b", "merge_output_format": "mp4",
         "noplaylist": True, "playlist_items": "1", "quiet": True, "no_warnings": True, "noprogress": True,
         "max_filesize": 150 * 1024 * 1024, "socket_timeout": 30, "retries": 2,
+        "logger": _Quiet(),
         "match_filter": lambda info, *a, **k: "too long" if (info.get("duration") or 0) > 180 else None,
     }
     ck = _cookies()

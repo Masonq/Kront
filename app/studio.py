@@ -113,8 +113,15 @@ def prices(p):
     vm = VIDEO_MODELS.get(pipeline.video_model(p), {"credits": 65})["credits"]
     tres = "480p" if pipeline.quality(p) == "draft" else (db.get_setting("talk_resolution") or "720p")
     talk = PRICES["talk_sec"].get(tres, 12) * 3.5
+    msecs = 10.0
+    mv = p["opts"].get("motion_video") or ""
+    if "/media/" in mv:
+        f = MEDIA_DIR / mv.split("/media/", 1)[1]
+        if f.exists():
+            msecs = min(10.0 if p["opts"].get("orientation") == "image" else 30.0, render.duration(f) or 10.0)
+    mres = "720p" if pipeline.quality(p) == "draft" else (p["opts"].get("motion_res") or "720p")
     return {"image": img, "clip": vm, "talk": talk, "voice": PRICES["voice"], "music": PRICES["music"],
-            "motion": PRICES["motion_sec"]["720p"] * 10}
+            "motion": PRICES["motion_sec"].get(mres, 6) * msecs}
 
 
 def scene_clip_kind(p, s, idx=None):
@@ -224,6 +231,14 @@ async def director(pid, message, scene_id=None):
     raw = r.get("script") if isinstance(r.get("script"), dict) else p["script"]
     # сохраняем героев из труппы и id сцен
     new_sc = pipeline._clean_script(raw, p["format"])
+    if scene_id:
+        # правка одной сцены: остальное остаётся как было, даже если модель что-то тронула
+        old = p["script"]
+        ns = next((s for s in new_sc["scenes"] if s["id"] == scene_id), None)
+        if ns:
+            keep = json.loads(json.dumps(old))
+            keep["scenes"] = [ns if s["id"] == scene_id else s for s in keep["scenes"]]
+            new_sc = pipeline._clean_script(keep, p["format"])
     old_c = {c["id"]: c for c in p["script"].get("characters", [])}
     for c in new_sc["characters"]:
         if c["id"].startswith("cast") and c["id"] in old_c:
