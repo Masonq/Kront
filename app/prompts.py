@@ -64,6 +64,25 @@ FORMAT_RULES = {
 }
 
 
+COMEDY = """COMEDY RULES (write like a top stand-up comedian and a sketch writer, not like a corporate copywriter):
+- Real colloquial speech: short phrases, interruptions, slang, how people actually talk in a kitchen or a garage. Zero literary language, zero exposition.
+- Specific > generic: concrete brands-free details, numbers, objects ('девять тысяч за ёлку', not 'дорогая ёлка').
+- Misdirection: set up an expectation and flip it; the funniest word goes LAST in the punchline line.
+- Escalation (rule of three): each line raises the stakes; the last line is the twist nobody saw coming.
+- Character logic: each character wants something and has a clear attitude (lazy, smug, panicking, deadpan). Deadpan reactions are funny.
+- A callback to an earlier line in the punchline is gold. Never explain the joke, never end with a moral.
+- No cringe puns, no 'ха-ха', no emojis, no 'внезапно'. If a line is not funny — cut it."""
+
+
+def punchup_messages(script, lang, mat=None):
+    lang_name = LANGS.get(lang, "Russian")
+    sys = (f"You are a punch-up writer for a viral comedy channel ({lang_name}). Make the lines and top_text FUNNIER and more natural-spoken, "
+           "keep the same story, characters, scene count, ids and all visual fields exactly. Shorten flat lines, sharpen the punchline (funniest word last), "
+           "make speech sound like real people. " + COMEDY + (" Natural Russian mat is required, like real people." if mat == "must" else "")
+           + " Return ONLY the full script JSON in the same schema.")
+    return [{"role": "system", "content": sys}, {"role": "user", "content": json.dumps(script, ensure_ascii=False)}]
+
+
 def script_messages(fmt, style, lang, idea, extra="", rubric=None, cast=None):
     lang_name = LANGS.get(lang, "Russian")
     if rubric and rubric in RUBRICS:
@@ -75,7 +94,8 @@ def script_messages(fmt, style, lang, idea, extra="", rubric=None, cast=None):
 {FORMAT_RULES[fmt]}
 Visual style of the whole video: {STYLES[style]['label']} — {STYLES[style]['prompt']}.
 Target language for top_text, lines, caption, hashtags: {lang_name}. Everything visual (look, setting, shot, action, camera, audio) must be in English.
-Humour: smart, relatable, observational or absurd; no cringe, no explaining the joke. Avoid real celebrities and copyrighted characters. No hate, no politics.
+{COMEDY}
+Avoid real celebrities and copyrighted characters. No hate, no politics.
 {extra}
 {VOICES_TXT}
 {SFX_TXT}
@@ -244,6 +264,8 @@ def reference_messages(sheet_url, transcript, facts=None):
            "shoulder of a woman standing with her back to camera, man faces camera in a hallway'\","
            "\"speech\":\"none|dialog|narration|voiceover\",\"audio\":\"English: music/trending sound/ambient/what is heard\","
            "\"beats\":[{\"t\":\"0-3\",\"what\":\"English: what happens in this time range\"}],"
+           "\"dialogue\":[{\"who\":\"short role in Russian, e.g. 'пчеловод', 'пчела'\",\"text\":\"the exact line from the transcript (fix only obvious recognition errors)\",\"t\":\"start-end seconds\"}] (all speech in order, [] if no speech),"
+           "\"characters_ref\":\"who appears in the reference, English, short\","
            "\"structure_ru\":\"short Russian description of the presentation: план, длительность, что происходит по секундам\","
            "\"rule\":\"precise English instruction for a writer to make a NEW video with EXACTLY this presentation: same duration, "
            "same number of shots and camera framing, same beat structure and pacing, same delivery (speech or silence, caption), "
@@ -303,6 +325,20 @@ def ref_rule(a, take=None, note=""):
     """Что именно взять из образца — чтобы не копировать ролик один в один."""
     take = set(take or ["format", "humor", "caption"])
     parts = []
+    if "lines" in take and a.get("dialogue"):
+        dl = [d for d in a["dialogue"] if isinstance(d, dict) and d.get("text")]
+        parts.append(
+            "REMAKE MODE — the user wants EXACTLY the same dialogue performed by NEW characters. Use these lines word for word, in this order, "
+            "keeping who says what (you may only fix obvious speech-recognition mistakes; keep swearing as is): "
+            + json.dumps(dl[:60], ensure_ascii=False)
+            + ". Map each reference speaker to a new character (different species/people than the reference: "
+            + (a.get("characters_ref") or "") + "). One scene per speaker turn; consecutive lines of the same speaker go into one scene. "
+            "If the dialogue is longer than 10 scenes, keep the funniest continuous part that has a setup and the punchline, max 10 scenes. "
+            "The 'line' field may be longer than 12 words in this mode. Reproduce the reference camera framing and acting/emotions for each line.")
+        if (note or "").strip():
+            parts.append("USER WISH about the new characters/setting (most important): " + note.strip()[:500])
+        parts.append("Visual presentation: " + (a.get("rule") or "") + " Camera: " + (a.get("camera") or ""))
+        return " ".join(parts)
     if "format" in take:
         parts.append("Follow the reference PRESENTATION: " + (a.get("rule") or ""))
         talky = (a.get("speech") or "none") != "none" or a.get("format") == "dialog"
@@ -349,6 +385,15 @@ def ref_rule(a, take=None, note=""):
 
 def ref_ideas_messages(a, lang, take=None, note="", avoid=None, mat=None):
     lang_name = LANGS.get(lang, "Russian")
+    if take and "lines" in take:
+        sys = ("IDEAS. You cast a remake of a viral comedy dialogue: the SAME lines will be performed by NEW characters, and the contrast must make it "
+               "even funnier. Reference: " + json.dumps({k: a.get(k) for k in ("summary", "why_works", "characters_ref")}, ensure_ascii=False)
+               + " Dialogue: " + json.dumps((a.get("dialogue") or [])[:20], ensure_ascii=False)
+               + f". Propose 6 DIFFERENT castings in {lang_name}: who plays each role and where (animals acting like people, grannies on a bench, "
+               "kids, office workers, objects, historical figures without real names etc.). The funniest castings create absurd contrast with the lines. "
+               'Return ONLY JSON {"ideas":[{"caption":"short title","idea":"Who plays whom and where, 1-2 sentences","lines":[],"score":8,"why":"why the contrast is funny"}]}')
+        user = "Make the castings." + (" Do NOT repeat: " + " | ".join(avoid[-12:]) if avoid else "") + (" User wish: " + note[:300] if note else "")
+        return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
     tr = a.get("transcript") or ""
     talky = (a.get("speech") or "none") != "none" or a.get("format") == "dialog" or (tr and "unavailable" not in tr and len(tr) > 40)
     sys = ("IDEAS. You are the funniest writer of a viral meme channel. The user loved a viral video and wants NEW videos in exactly "

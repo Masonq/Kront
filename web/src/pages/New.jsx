@@ -15,7 +15,7 @@ const STYLES = [
   ['pixar', '3D-мульт', 'В духе Pixar', IconCube, 's-pixar'],
   ['cartoon2d', '2D-мульт', 'Рисованный', IconBrush, 's-2d'],
 ]
-const REF_TAKE = [['format', 'Подачу и монтаж'], ['humor', 'Механику шутки'], ['caption', 'Подпись сверху'], ['situation', 'Ту же ситуацию по-своему'], ['chars', 'Похожих героев']]
+const REF_TAKE = [['lines', 'Тот же диалог дословно'], ['format', 'Подачу и монтаж'], ['humor', 'Механику шутки'], ['caption', 'Подпись сверху'], ['situation', 'Ту же ситуацию по-своему'], ['chars', 'Похожих героев']]
 const SCENES = { meme: [1, 1], dialog: [5, 2], fact: [6, 1], motion: [1, 1] }
 
 export default function NewVideo() {
@@ -175,10 +175,10 @@ export default function NewVideo() {
         )}
         {f.ref_id && (
           <div className="ref-take">
-            <Field label="Что взять из образца" hint="Не отмеченное ИИ придумает заново — копии не будет">
-              <Chips multi value={f.ref_take || []} onChange={(v) => setF((x) => ({ ...x, ref_take: v }))} options={REF_TAKE} />
+            <Field label="Что взять из образца" hint={(f.ref_take || []).includes('lines') ? 'Реплики возьму точно из образца, а отыгрывать будут новые герои своими голосами — выбери ниже, кто' : 'Не отмеченное ИИ придумает заново — копии не будет'}>
+              <Chips multi value={f.ref_take || []} onChange={(v) => setF((x) => ({ ...x, ref_take: v, ...(v.includes('lines') && !(x.ref_take || []).includes('lines') ? { format: 'dialog', voices: 'fixed', idea: '' } : {}) }))} options={REF_TAKE} />
             </Field>
-            <Field label="Что сделать по-своему" hint="Необязательно. Например: вместо «Поля чудес» — «Битва экстрасенсов», герой — кот">
+            <Field label={(f.ref_take || []).includes('lines') ? 'Кто отыгрывает' : 'Что сделать по-своему'} hint={(f.ref_take || []).includes('lines') ? 'Например: два кота в гараже. Или выбери из вариантов ниже' : 'Необязательно. Например: вместо «Поля чудес» — «Битва экстрасенсов», герой — кот'}>
               <textarea className="input" rows={2} value={f.ref_note || ''} onChange={(e) => setF((x) => ({ ...x, ref_note: e.target.value }))} placeholder="Своя ситуация, герои, место, концовка…" />
             </Field>
             {refs.find((r) => r.id === f.ref_id) && refs.find((r) => r.id === f.ref_id).v !== 3 && (
@@ -479,12 +479,12 @@ function RefIdeas({ refId, lang, take, note, mat, value, onPick }) {
     } catch (e) { toast(e.message, 'err') }
     setBusy(false)
   }
-  useEffect(() => { load(false) }, [refId])
+  useEffect(() => { load(false) }, [refId, (take || []).includes('lines')])
   const text = (i) => [i.caption ? `${i.caption}.` : '', i.idea, (i.lines || []).length ? 'Диалог: ' + i.lines.map((l) => `${l.who}: ${l.text}`).join(' / ') : ''].filter(Boolean).join(' ')
   return (
     <div className="ref-ideas">
       <div className="ref-ideas-head">
-        <div><b>Идеи в этой подаче</b><span className="hint">Нажми на понравившуюся — она станет идеей ролика</span></div>
+        <div><b>{(take || []).includes('lines') ? 'Кто будет отыгрывать' : 'Идеи в этой подаче'}</b><span className="hint">Нажми на понравившуюся — она станет идеей ролика</span></div>
       </div>
       {items === null ? (
         <div className="ideas-loading"><div className="skel" /><div className="skel" /><div className="skel" /></div>

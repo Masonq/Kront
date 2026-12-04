@@ -373,6 +373,22 @@ async def _write_script(p):
             best = max(range(len(variants)), key=lambda i: scores[i])
         except Exception as e:
             db.log(p["id"], f"Редактор не оценил варианты ({str(e)[:80]}) — беру первый", "warn")
+    # доводка шуток: отдельный «панчап»-автор делает реплики смешнее (не в режиме «тот же диалог»)
+    if not p["opts"].get("remake") and p["format"] in ("dialog", "meme"):
+        try:
+            pu = await llm.chat(prompts.punchup_messages(variants[best], p["lang"], p["opts"].get("mat")), p["id"], "punchup", temperature=0.8)
+            pu = _clean_script(pu, p["format"])
+            if len(pu.get("scenes", [])) == len(variants[best]["scenes"]):
+                for s_new, s_old in zip(pu["scenes"], variants[best]["scenes"]):
+                    for k in ("in_shot", "shot", "action", "camera", "speaker", "emotion", "seconds", "punch", "sfx", "id"):
+                        s_new[k] = s_old.get(k, s_new.get(k))
+                pu["characters"] = variants[best]["characters"]
+                pu["setting"] = variants[best]["setting"]
+                variants[best] = _apply_cast(p, pu)
+                if loc:
+                    variants[best]["setting"] = loc["description"]
+        except Exception as e:
+            db.log(p["id"], f"Доводка шуток не вышла ({str(e)[:80]}) — оставляю как есть", "warn")
     opts = db.project(p["id"])["opts"]
     opts["variants"] = [{"script": v, "score": scores[i], "why": why[i]} for i, v in enumerate(variants)]
     opts["variant"] = best

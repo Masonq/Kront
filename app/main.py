@@ -189,6 +189,11 @@ async def create(body: dict):
             if "format" in set(body.get("ref_take") or ["format"]) and int(a.get("shots") or 1) <= 1 and float(a.get("duration") or 0) > 8.5:
                 opts["continuous"] = True
             body["review_script"] = True  # по образцу всегда показываем текст до трат
+            if "lines" in set(body.get("ref_take") or []) and a.get("dialogue"):
+                opts["remake"] = True
+                opts.pop("continuous", None)
+                fmt = "dialog"
+                opts["voices"] = "fixed"
             opts["ref_id"] = int(body["ref_id"])
             if a.get("subtitles") in ("word", "phrase", "none"):
                 opts["sub_mode"] = a["subtitles"]
