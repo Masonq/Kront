@@ -40,9 +40,10 @@ export default function NewVideo() {
   const [motionBusy, setMotionBusy] = useState(false)
   const [refUrl, setRefUrl] = useState('')
   const [motionUrl, setMotionUrl] = useState('')
-  const fromUrl = async (kind) => {
-    const url = (kind === 'ref' ? refUrl : motionUrl).trim()
+  const fromUrl = async (kind, pasted) => {
+    const url = (typeof pasted === 'string' ? pasted : kind === 'ref' ? refUrl : motionUrl).trim()
     if (!url) return toast('Вставь ссылку на ролик', 'err')
+    if (kind === 'ref' ? refBusy : motionBusy) return
     const setBusy = kind === 'ref' ? setRefBusy : setMotionBusy
     setBusy(true)
     try {
@@ -163,7 +164,7 @@ export default function NewVideo() {
       <Card title="По образцу" sub="Файл или ссылка на Reels, TikTok, Shorts — сделаю свой ролик в том же формате, но с новой шуткой"
         right={<Btn small icon={IconUpload} busy={refBusy} onClick={() => refInput.current.click()}>{refBusy ? 'Разбираю…' : 'Загрузить'}</Btn>}>
         <input ref={refInput} type="file" accept="video/*" hidden onChange={uploadRef} />
-        <UrlRow value={refUrl} onChange={setRefUrl} busy={refBusy} onGo={() => fromUrl('ref')} />
+        <UrlRow value={refUrl} onChange={setRefUrl} busy={refBusy} onGo={(u) => fromUrl('ref', u)} />
         {refBusy && <div className="hint busy-hint">Скачиваю и разбираю ролик — обычно до минуты. Можно не ждать на этой странице</div>}
         {f.ref_id && (
           <div className="ref-chosen">
@@ -260,7 +261,7 @@ export default function NewVideo() {
         <Card title="Видео с движением" sub="Танец или жест 3–30 секунд. Лучше, когда человек виден по пояс или целиком"
           right={<Btn small icon={IconUpload} busy={motionBusy} onClick={() => motionInput.current.click()}>{motionBusy ? 'Загружаю…' : f.motion_video ? 'Заменить' : 'Загрузить'}</Btn>}>
           <input ref={motionInput} type="file" accept="video/*" hidden onChange={uploadMotion} />
-          <UrlRow value={motionUrl} onChange={setMotionUrl} busy={motionBusy} onGo={() => fromUrl('motion')} />
+          <UrlRow value={motionUrl} onChange={setMotionUrl} busy={motionBusy} onGo={(u) => fromUrl('motion', u)} />
           {motionBusy && <div className="hint busy-hint">Скачиваю видео — обычно 10–30 секунд</div>}
           {f.motion_video ? (
             <div className="motion-src">
@@ -416,9 +417,12 @@ function UrlRow({ value, onChange, busy, onGo }) {
     <div className="url-row">
       <span className="url-ico"><IconLink size={18} /></span>
       <input className="input" inputMode="url" value={value} disabled={busy} placeholder="Вставь ссылку на ролик"
-        onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && onGo()}
-        onPaste={(e) => { const t = e.clipboardData.getData('text'); if (/^https?:\/\//.test(t.trim())) setTimeout(onGo, 0) }} />
-      <Btn small kind="primary" icon={IconDownload} busy={busy} disabled={!value.trim()} onClick={onGo}>Взять</Btn>
+        onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && onGo(value)}
+        onPaste={(e) => {
+          const t = (e.clipboardData.getData('text') || '').trim()
+          if (/^https?:\/\//.test(t) && !value.trim()) { e.preventDefault(); onChange(t); onGo(t) }
+        }} />
+      <Btn small kind="primary" icon={IconDownload} busy={busy} disabled={!value.trim()} onClick={() => onGo(value)}>Взять</Btn>
     </div>
   )
 }
