@@ -181,9 +181,7 @@ export default function NewVideo() {
             <Field label="Что сделать по-своему" hint="Необязательно. Например: вместо «Поля чудес» — «Битва экстрасенсов», герой — кот">
               <textarea className="input" rows={2} value={f.ref_note || ''} onChange={(e) => setF((x) => ({ ...x, ref_note: e.target.value }))} placeholder="Своя ситуация, герои, место, концовка…" />
             </Field>
-            {refs.find((r) => r.id === f.ref_id)?.idea && !f.idea && (
-              <button className="link-btn" onClick={() => set('idea')(refs.find((r) => r.id === f.ref_id).idea)}><IconBulb size={16} />Взять идею ИИ: {refs.find((r) => r.id === f.ref_id).idea.slice(0, 70)}</button>
-            )}
+            <RefIdeas key={f.ref_id} refId={f.ref_id} lang={f.lang} take={f.ref_take} note={f.ref_note} value={f.idea} onPick={(t) => set('idea')(t)} />
           </div>
         )}
         {ref && (
@@ -443,6 +441,53 @@ function UrlRow({ value, onChange, busy, onGo }) {
           if (/^https?:\/\//.test(t) && !value.trim()) { e.preventDefault(); onChange(t); onGo(t) }
         }} />
       <Btn small kind="primary" icon={IconDownload} busy={busy} disabled={!value.trim()} onClick={() => onGo(value)}>Взять</Btn>
+    </div>
+  )
+}
+
+function RefIdeas({ refId, lang, take, note, value, onPick }) {
+  const toast = useToast()
+  const [items, setItems] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const load = async (more) => {
+    setBusy(true)
+    try {
+      const r = await post(`/refs/${refId}/ideas`, { lang, take, note, avoid: more ? (items || []).map((i) => i.caption || i.idea) : [] })
+      setItems((x) => (more ? [...(x || []), ...r] : r))
+    } catch (e) { toast(e.message, 'err') }
+    setBusy(false)
+  }
+  useEffect(() => { load(false) }, [refId])
+  const text = (i) => (i.caption ? `${i.caption}. ${i.idea}` : i.idea)
+  return (
+    <div className="ref-ideas">
+      <div className="ref-ideas-head">
+        <div><b>Идеи в этой подаче</b><span className="hint">Нажми на понравившуюся — она станет идеей ролика</span></div>
+      </div>
+      {items === null ? (
+        <div className="ideas-loading"><div className="skel" /><div className="skel" /><div className="skel" /></div>
+      ) : (
+        <div className="ideas">
+          {items.map((i, n) => {
+            const on = value === text(i)
+            return (
+              <button key={n} className={`idea ${on ? 'on' : ''}`} onClick={() => onPick(on ? '' : text(i))}>
+                <span className={`score ${i.score >= 8 ? 'hot' : ''}`}>{i.score >= 8 && <IconFlame size={13} />}{i.score}</span>
+                <span className="idea-body">
+                  {i.caption && <b className="idea-cap">{i.caption}</b>}
+                  <span>{i.idea}</span>
+                  {i.why && <span className="hint">{i.why}</span>}
+                </span>
+                {on ? <span className="idea-on"><IconCheck size={14} stroke={3} /></span> : <IconArrowRight size={18} className="idea-go" />}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <div className="row-gap">
+        <Btn small icon={IconSparkles} busy={busy} onClick={() => load(true)}>Ещё идеи</Btn>
+        {items && <Btn small onClick={() => load(false)} disabled={busy}>Заново с учётом пожеланий</Btn>}
+      </div>
     </div>
   )
 }

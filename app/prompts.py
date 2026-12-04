@@ -341,3 +341,23 @@ def ref_rule(a, take=None, note=""):
     return " ".join(parts)
 
 
+
+
+def ref_ideas_messages(a, lang, take=None, note="", avoid=None):
+    lang_name = LANGS.get(lang, "Russian")
+    sys = ("IDEAS. You are the funniest writer of a viral meme channel. The user loved a viral video and wants NEW videos in exactly "
+           "the same presentation. Reference: " + json.dumps({k: a.get(k) for k in ("summary", "why_works", "structure_ru", "camera", "beats",
+                                                                                    "top_text_pattern", "speech", "duration")}, ensure_ascii=False)
+           + f". Generate 6 DIFFERENT, genuinely funny ideas in {lang_name} that keep the same presentation, length and humor mechanics, "
+           "but with a new subject, situation and punchline. Mix: everyday relatable, absurd, work/family, animals acting like people. "
+           "Each idea: a catchy caption in the reference caption pattern + 1-2 sentences what happens and the punchline. "
+           "Rate how funny/viral each one is 1-10 HONESTLY. No politics, no tragedies, no real celebrities. "
+           'Return ONLY JSON {"ideas":[{"caption":"top caption","idea":"what happens, 1-2 sentences","score":8,"why":"why it is funny, few words"}]}')
+    user = "Make the ideas."
+    if take and "situation" in take:
+        user += " Keep the same kind of situation, but retell it with new twists."
+    if (note or "").strip():
+        user += " User wish (must follow): " + note.strip()[:300]
+    if avoid:
+        user += " Do NOT repeat these: " + " | ".join(avoid[-12:])
+    return [{"role": "system", "content": sys}, {"role": "user", "content": user}]

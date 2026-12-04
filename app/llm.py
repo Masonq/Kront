@@ -138,6 +138,9 @@ def _mock(messages):
     if "repeats a trending dance" in sys:
         return {"title": "Танцует как может", "top_text": "Когда включили твой трек", "caption": "Повторил тренд",
                 "hashtags": ["тренд", "танец"], "setting": "cozy living room with sofa"}
+    if "IDEAS" in sys and "viral meme channel" in sys:
+        return {"ideas": [{"caption": f"Мужик, который {w}, приходит домой", "idea": f"Тестовая идея {i}: герой гордо показывает {w}", "score": 9 - i, "why": "контраст"}
+                          for i, w in enumerate(["выиграл гречку", "починил кран", "сходил на ёлку", "купил ёлку за 9 тысяч", "отстоял очередь", "нашёл носок"])]}
     if "IDEAS" in sys:
         return {"ideas": [{"idea": f"Тестовая идея {i}", "format": "dialog", "style": "pixar", "score": 9 - i, "why": "mock"} for i in range(6)]}
     if "FORMAT=meme" in sys:

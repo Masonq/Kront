@@ -862,3 +862,10 @@ img.sheet { width: 400% !important; height: auto !important; max-width: none; ob
 .hit-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hit-chip.on { border-color: var(--acc); color: var(--text); }
 .trend-src { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--acc); margin-right: 2px; }
+.ref-ideas { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ref-ideas-head > div { display: flex; flex-direction: column; gap: 2px; }
+.ref-ideas-head b { font-size: 15px; }
+.ref-ideas .ideas { margin: 0; }
+.idea.on { border-color: var(--acc); background: linear-gradient(180deg, rgba(255, 210, 63, 0.08), rgba(255, 210, 63, 0.02)); }
+.idea-cap { font-weight: 650; color: var(--text); }
+.idea-on { width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--acc); color: var(--acc-ink); display: grid; place-items: center; }

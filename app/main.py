@@ -440,6 +440,19 @@ async def refs_list():
     return out
 
 
+@app.post("/api/refs/{rid}/ideas")
+async def ref_ideas(rid: int, body: dict):
+    import json as _j
+    r = db.q1("SELECT analysis FROM refs WHERE id=?", (rid,))
+    if not r:
+        raise HTTPException(404, "Образец не найден")
+    d = await llm.chat(prompts.ref_ideas_messages(_j.loads(r["analysis"]), body.get("lang") or "ru", body.get("take"), body.get("note") or "",
+                                                  body.get("avoid") or []), None, "ideas", 1.0)
+    items = [i for i in (d.get("ideas") or []) if isinstance(i, dict) and i.get("idea")]
+    items.sort(key=lambda i: -float(i.get("score") or 0))
+    return items
+
+
 @app.delete("/api/refs/{rid}")
 async def ref_del(rid: int):
     r = db.q1("SELECT path FROM refs WHERE id=?", (rid,))
