@@ -5,13 +5,21 @@ export async function api(path, opts = {}) {
     init.headers['Content-Type'] = 'application/json'
     init.body = JSON.stringify(opts.body)
   }
-  const r = await fetch('/api' + path, init)
+  let r
+  try {
+    r = await fetch('/api' + path, init)
+  } catch {
+    throw new Error('Нет связи с сервером — возможно, он обновляется. Попробуй через минуту')
+  }
   if (r.status === 401 && !path.startsWith('/login')) {
     window.dispatchEvent(new Event('kadro:auth'))
     throw new Error('Нужно войти')
   }
   let data = null
   try { data = await r.json() } catch { /* empty */ }
+  if (r.status === 413) throw new Error('Файл слишком большой')
+  if (r.status === 502 || r.status === 503) throw new Error('Сервер перезапускается — попробуй через минуту')
+  if (r.status === 504) throw new Error('Сервер долго не отвечает — попробуй ещё раз')
   if (!r.ok) throw new Error((data && data.detail) || `Ошибка ${r.status}`)
   return data
 }
@@ -51,4 +59,22 @@ export const ago = (ts) => {
   if (s < 86400) return `${Math.floor(s / 3600)} ч назад`
   const d = new Date(ts * 1000)
   return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
+}
+
+// Долгие операции (скачивание, разбор видео) идут фоном — ждём результат
+export async function waitJob(start, onTick) {
+  const { job } = await start
+  const t0 = Date.now()
+  while (Date.now() - t0 < 8 * 60 * 1000) {
+    await new Promise((res) => setTimeout(res, 2000))
+    let j
+    try { j = await api(`/jobs/${job}`) } catch (e) {
+      if (/связи|перезапуск|долго/.test(e.message)) continue
+      throw e
+    }
+    onTick && onTick(Math.round((Date.now() - t0) / 1000))
+    if (j.status === 'done') return j.result
+    if (j.status === 'failed') throw new Error(j.error || 'Не получилось')
+  }
+  throw new Error('Слишком долго — попробуй ещё раз')
 }

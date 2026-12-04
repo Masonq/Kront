@@ -362,6 +362,35 @@ async def analytics(refresh: int = 0):
     return extras.analytics()
 
 
+# ---------- фоновые задачи (скачивание и разбор долгие — не держим запрос) ----------
+JOBS: dict = {}
+
+
+def _job(coro):
+    jid = secrets.token_hex(6)
+    JOBS[jid] = {"status": "working", "result": None, "error": "", "ts": time.time()}
+
+    async def run():
+        try:
+            JOBS[jid].update(status="done", result=await coro)
+        except HTTPException as e:
+            JOBS[jid].update(status="failed", error=str(e.detail))
+        except Exception as e:  # noqa
+            JOBS[jid].update(status="failed", error=str(e)[:300] or e.__class__.__name__)
+    asyncio.create_task(run())
+    for k in [k for k, v in JOBS.items() if time.time() - v["ts"] > 3600]:
+        JOBS.pop(k, None)
+    return {"job": jid}
+
+
+@app.get("/api/jobs/{jid}")
+async def job_get(jid: str):
+    j = JOBS.get(jid)
+    if not j:
+        raise HTTPException(404, "Сервер перезапустился во время загрузки — попробуй ещё раз")
+    return j
+
+
 @app.post("/api/refs")
 async def ref_upload(file: UploadFile):
     data = await file.read()
@@ -371,16 +400,18 @@ async def ref_upload(file: UploadFile):
     d.mkdir(exist_ok=True)
     raw = d / f"ref_{int(time.time())}{Path(file.filename or 'v.mp4').suffix or '.mp4'}"
     raw.write_bytes(data)
-    return await extras.analyze_reference(raw)
+    return _job(extras.analyze_reference(raw))
 
 
 @app.post("/api/refs/url")
 async def ref_url(body: dict):
-    try:
-        raw, _ = await fetch.download(body.get("url"), "refs")
-    except fetch.FetchError as e:
-        raise HTTPException(400, str(e))
-    return await extras.analyze_reference(raw)
+    async def go():
+        try:
+            raw, _ = await fetch.download(body.get("url"), "refs")
+        except fetch.FetchError as e:
+            raise HTTPException(400, str(e))
+        return await extras.analyze_reference(raw)
+    return _job(go())
 
 
 @app.get("/api/refs")
@@ -587,11 +618,13 @@ async def motion_upload(file: UploadFile):
 
 @app.post("/api/motion/url")
 async def motion_url(body: dict):
-    try:
-        raw, _ = await fetch.download(body.get("url"), "motion")
-    except fetch.FetchError as e:
-        raise HTTPException(400, str(e))
-    return await _motion_prepare(raw)
+    async def go():
+        try:
+            raw, _ = await fetch.download(body.get("url"), "motion")
+        except fetch.FetchError as e:
+            raise HTTPException(400, str(e))
+        return await _motion_prepare(raw)
+    return _job(go())
 
 
 async def _motion_prepare(raw: Path):

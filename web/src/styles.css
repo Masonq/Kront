@@ -766,3 +766,4 @@ img.sheet { width: 400% !important; height: auto !important; max-width: none; ob
 .url-row .input { border: 0; background: transparent; padding-left: 2px; padding-right: 2px; min-width: 0; flex: 1; height: 40px; }
 .url-row .input:focus { outline: none; box-shadow: none; }
 .url-row .btn { flex: none; }
+.busy-hint { margin: -4px 0 12px; }

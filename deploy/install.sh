@@ -86,7 +86,7 @@ cat > /etc/nginx/sites-available/kadro <<EOF
 server {
     listen 80;
     server_name $DOMAIN;
-    client_max_body_size 25m;
+    client_max_body_size 160m;
 
     location /media/ {
         alias $DATA/media/;

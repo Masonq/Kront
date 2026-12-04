@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus, IconVideo, IconX, IconTrendingUp, IconUpload, IconWalk, IconMapPin, IconPhotoScan, IconMovie, IconLink, IconDownload } from '@tabler/icons-react'
-import { api, get, post, usd } from '../api.js'
+import { api, get, post, usd, waitJob } from '../api.js'
 import { Ava, Btn, Card, Field, Modal, Seg, Toggle, useToast } from '../ui.jsx'
 
 const FORMATS = [
@@ -46,10 +46,10 @@ export default function NewVideo() {
     setBusy(true)
     try {
       if (kind === 'ref') {
-        const r = await post('/refs/url', { url })
+        const r = await waitJob(post('/refs/url', { url }))
         setRef(r); setRefs((x) => [r, ...x]); setRefUrl('')
       } else {
-        const r = await post('/motion/url', { url })
+        const r = await waitJob(post('/motion/url', { url }))
         setF((x) => ({ ...x, motion_video: r.video, motion_cover: r.cover, motion_secs: r.seconds })); setMotionUrl('')
       }
     } catch (x) { toast(x.message, 'err') }
@@ -78,7 +78,7 @@ export default function NewVideo() {
     try {
       const fd = new FormData()
       fd.append('file', file)
-      const r = await api('/refs', { method: 'POST', body: fd })
+      const r = await waitJob(api('/refs', { method: 'POST', body: fd }))
       setRef(r)
       setRefs((x) => [r, ...x])
     } catch (x) { toast(x.message, 'err') }
@@ -154,6 +154,7 @@ export default function NewVideo() {
         right={<Btn small icon={IconUpload} busy={refBusy} onClick={() => refInput.current.click()}>{refBusy ? 'Разбираю…' : 'Загрузить'}</Btn>}>
         <input ref={refInput} type="file" accept="video/*" hidden onChange={uploadRef} />
         <UrlRow value={refUrl} onChange={setRefUrl} busy={refBusy} onGo={() => fromUrl('ref')} />
+        {refBusy && <div className="hint busy-hint">Скачиваю и разбираю ролик — обычно до минуты. Можно не ждать на этой странице</div>}
         {f.ref_id && (
           <div className="ref-chosen">
             <IconVideo size={16} /><span>Образец: {refs.find((r) => r.id === f.ref_id)?.summary?.slice(0, 70) || 'выбран'}</span>
@@ -222,6 +223,7 @@ export default function NewVideo() {
           right={<Btn small icon={IconUpload} busy={motionBusy} onClick={() => motionInput.current.click()}>{motionBusy ? 'Загружаю…' : f.motion_video ? 'Заменить' : 'Загрузить'}</Btn>}>
           <input ref={motionInput} type="file" accept="video/*" hidden onChange={uploadMotion} />
           <UrlRow value={motionUrl} onChange={setMotionUrl} busy={motionBusy} onGo={() => fromUrl('motion')} />
+          {motionBusy && <div className="hint busy-hint">Скачиваю видео — обычно 10–30 секунд</div>}
           {f.motion_video ? (
             <div className="motion-src">
               <video src={f.motion_video} poster={f.motion_cover} muted playsInline loop autoPlay />
