@@ -240,6 +240,8 @@ async def get_project(pid: int):
         card["plan"] = studio.plan(p)
     card["spend"] = studio.breakdown(pid)
     card["chat"] = p["opts"].get("chat") or []
+    hv = db.q1("SELECT vote FROM humor WHERE project_id=?", (pid,))
+    card["vote"] = hv["vote"] if hv else 0
     card["pending_edit"] = {k: v for k, v in (p["opts"].get("pending_edit") or {}).items() if k != "script"} or None
     card["aspects"] = {k: v for k, v in (p["opts"].get("aspects") or {}).items()
                        if v and (MEDIA_DIR / v.split("/media/", 1)[-1]).exists()}
@@ -688,6 +690,41 @@ async def _motion_prepare(raw: Path):
     render.run(["ffmpeg", "-y", "-v", "error", "-ss", "0.5", "-i", str(dst), "-frames:v", "1", "-vf", "scale=360:-2", str(cov)])
     secs = round(min(30.0, render.duration(dst)), 1)
     return {"video": pipeline.media_rel(dst), "cover": pipeline.media_rel(cov), "seconds": secs}
+
+
+# ---------- мой юмор ----------
+@app.post("/api/humor")
+async def humor_vote(body: dict):
+    text = (body.get("text") or "").strip()[:1200]
+    vote = 1 if int(body.get("vote") or 0) > 0 else -1
+    pid = int(body.get("project_id") or 0)
+    if pid and not text:
+        p = db.project(pid)
+        sc = p["script"]
+        names = {c["id"]: c["name"] for c in sc.get("characters", [])}
+        lines = [f"{names.get(s.get('speaker'), '')}: {s['line']}" if names.get(s.get("speaker")) else s["line"]
+                 for s in sc.get("scenes", []) if (s.get("line") or "").strip()]
+        text = " / ".join(filter(None, [sc.get("top_text", ""), *lines]))[:1200]
+    if not text:
+        raise HTTPException(400, "Пусто")
+    if pid:
+        db.ex("DELETE FROM humor WHERE project_id=?", (pid,))
+    else:
+        db.ex("DELETE FROM humor WHERE text=?", (text,))
+    db.ex("INSERT INTO humor(created,kind,text,vote,project_id) VALUES(?,?,?,?,?)",
+          (time.time(), "video" if pid else "idea", text, vote, pid))
+    return {"ok": True}
+
+
+@app.get("/api/humor")
+async def humor_list():
+    return db.q("SELECT * FROM humor ORDER BY id DESC LIMIT 200")
+
+
+@app.delete("/api/humor/{hid}")
+async def humor_del(hid: int):
+    db.ex("DELETE FROM humor WHERE id=?", (hid,))
+    return {"ok": True}
 
 
 # ---------- локации ----------

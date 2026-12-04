@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
-import { IconDeviceFloppy, IconPlayerPlay, IconLogout, IconBroadcast, IconPalette, IconChevronRight, IconStethoscope, IconCheck, IconX, IconLoader2, IconChartBar } from '@tabler/icons-react'
+import { IconDeviceFloppy, IconPlayerPlay, IconLogout, IconBroadcast, IconPalette, IconChevronRight, IconStethoscope, IconCheck, IconX, IconLoader2, IconChartBar, IconThumbUp, IconThumbDown } from '@tabler/icons-react'
 import { Link } from 'react-router-dom'
-import { get, post, put, usd } from '../api.js'
+import { get, post, put, del, usd } from '../api.js'
 import { Btn, Card, Field, Seg, Toggle, usePoll, useToast } from '../ui.jsx'
 
 export default function Settings({ onLogout }) {
@@ -154,6 +154,8 @@ export default function Settings({ onLogout }) {
         </Field>
       </Card>
 
+      <HumorCard />
+
       <Card title="Скачивание по ссылке" sub="Reels, TikTok и Shorts для «По образцу» и «Повтори движение»">
         <Field label="Cookies Instagram" hint="Нужны, если Instagram просит вход. В браузере на компьютере войди в Instagram, расширением «Get cookies.txt LOCALLY» выгрузи cookies для instagram.com и вставь сюда весь текст. Лучше с запасного аккаунта">
           <textarea className="input small" rows={3} value={s.ig_cookies || ''} onChange={(e) => set('ig_cookies')(e.target.value.replace(/^•+/, ''))} placeholder="# Netscape HTTP Cookie File …" />
@@ -171,5 +173,23 @@ export default function Settings({ onLogout }) {
 
       {Object.keys(dirty).length > 0 && <div className="sticky-save"><span className="hint">Есть изменения</span><Btn kind="primary" icon={IconDeviceFloppy} onClick={save}>Сохранить</Btn></div>}
     </div>
+  )
+}
+
+function HumorCard() {
+  const [list, setList] = React.useState(null)
+  const load = () => get('/humor').then(setList).catch(() => setList([]))
+  React.useEffect(() => { load() }, [])
+  if (!list) return null
+  return (
+    <Card title="Мой юмор" sub={list.length ? 'Что ты оценил — ИИ берёт это за эталон смешного. Оценивай идеи и готовые ролики пальцем вверх или вниз и готовых роликах' : 'Пока пусто. Оценивай идеи и готовые ролики пальцем вверх или вниз и готовых роликах — ИИ начнёт писать в твоём вкусе'}>
+      {list.slice(0, 30).map((h) => (
+        <div key={h.id} className="humor-row">
+          <span className={`humor-v ${h.vote > 0 ? 'good' : 'bad'}`}>{h.vote > 0 ? <IconThumbUp size={15} /> : <IconThumbDown size={15} />}</span>
+          <span className="humor-t">{h.text}</span>
+          <button className="icon-btn sm" onClick={async () => { await del(`/humor/${h.id}`); load() }} aria-label="Убрать"><IconX size={15} /></button>
+        </div>
+      ))}
+    </Card>
   )
 }

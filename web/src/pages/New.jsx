@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus, IconVideo, IconX, IconTrendingUp, IconUpload, IconWalk, IconMapPin, IconPhotoScan, IconMovie, IconLink, IconDownload, IconAlertTriangle, IconRefresh } from '@tabler/icons-react'
+import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus, IconVideo, IconX, IconTrendingUp, IconUpload, IconWalk, IconMapPin, IconPhotoScan, IconMovie, IconLink, IconDownload, IconAlertTriangle, IconRefresh, IconThumbUp, IconThumbDown } from '@tabler/icons-react'
 import { api, get, post, usd, waitJob } from '../api.js'
 import { Ava, Btn, Card, Chips, Field, Modal, Seg, Toggle, useToast } from '../ui.jsx'
 
@@ -422,8 +422,8 @@ export default function NewVideo() {
         {ideas === null && <div className="ideas-loading"><div className="skel" /><div className="skel" /><div className="skel" /></div>}
         {ideas && (
           <div className="ideas">
-            {ideas.map((i, n) => (
-              <button key={n} className="idea" onClick={() => { setF((x) => ({ ...x, idea: ideaText(i), format: i.format || x.format, style: i.style || x.style })); setIdeasOpen(false) }}>
+            {ideas.filter((i) => !i._hidden).map((i, n) => (
+              <div key={n} role="button" tabIndex={0} className="idea" onClick={() => { setF((x) => ({ ...x, idea: ideaText(i), format: i.format || x.format, style: i.style || x.style })); setIdeasOpen(false) }}>
                 <span className={`score ${i.score >= 8 ? 'hot' : ''}`}>{i.score >= 8 && <IconFlame size={13} />}{i.score}</span>
                 <span className="idea-body">
                   {i.caption && <b className="idea-cap">{i.caption}</b>}
@@ -431,8 +431,8 @@ export default function NewVideo() {
                   {(i.lines || []).length > 0 && <span className="idea-lines">{i.lines.map((l, k) => <span key={k}><b>{l.who}:</b> {l.text}</span>)}</span>}
                   <span className="hint">{({ meme: 'Мем', dialog: 'Диалог', fact: 'Факт' })[i.format] || ''} · {i.why}</span>
                 </span>
-                <IconArrowRight size={18} className="idea-go" />
-              </button>
+                <Votes item={i} onHide={() => setIdeas((x) => x.map((y) => (y === i ? { ...y, _hidden: true } : y)))} />
+              </div>
             ))}
           </div>
         )}
@@ -503,7 +503,7 @@ function RefIdeas({ refId, lang, take, note, mat, value, onPick }) {
           {items.map((i, n) => {
             const on = value === text(i)
             return (
-              <button key={n} className={`idea ${on ? 'on' : ''}`} onClick={() => onPick(on ? '' : text(i))}>
+              <div key={n} role="button" tabIndex={0} className={`idea ${on ? 'on' : ''}`} onClick={() => onPick(on ? '' : text(i))}>
                 <span className={`score ${i.score >= 8 ? 'hot' : ''}`}>{i.score >= 8 && <IconFlame size={13} />}{i.score}</span>
                 <span className="idea-body">
                   {i.caption && <b className="idea-cap">{i.caption}</b>}
@@ -513,8 +513,8 @@ function RefIdeas({ refId, lang, take, note, mat, value, onPick }) {
                   )}
                   {i.why && <span className="hint">{i.why}</span>}
                 </span>
-                {on ? <span className="idea-on"><IconCheck size={14} stroke={3} /></span> : <IconArrowRight size={18} className="idea-go" />}
-              </button>
+                {on ? <span className="idea-on"><IconCheck size={14} stroke={3} /></span> : <Votes item={i} onHide={() => setItems((x) => x.filter((y) => y !== i))} />}
+              </div>
             )
           })}
         </div>
@@ -524,5 +524,24 @@ function RefIdeas({ refId, lang, take, note, mat, value, onPick }) {
         {items && <Btn small onClick={() => load(false)} disabled={busy}>Заново с учётом пожеланий</Btn>}
       </div>
     </div>
+  )
+}
+
+function Votes({ item, onHide }) {
+  const toast = useToast()
+  const [v, setV] = useState(0)
+  const send = async (e, vote) => {
+    e.stopPropagation()
+    try {
+      await post('/humor', { text: ideaText(item), vote })
+      setV(vote)
+      if (vote < 0) { toast('Понял — такое больше не предлагаю'); onHide && onHide() } else toast('Запомнил — буду писать в таком духе')
+    } catch (x) { toast(x.message, 'err') }
+  }
+  return (
+    <span className="votes" onClick={(e) => e.stopPropagation()}>
+      <button className={`vote ${v > 0 ? 'on' : ''}`} onClick={(e) => send(e, 1)} aria-label="Смешно"><IconThumbUp size={17} /></button>
+      <button className="vote" onClick={(e) => send(e, -1)} aria-label="Не смешно"><IconThumbDown size={17} /></button>
+    </span>
   )
 }

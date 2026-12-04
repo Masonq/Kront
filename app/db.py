@@ -68,6 +68,9 @@ CREATE TABLE IF NOT EXISTS video_stats (
   project_id INTEGER, platform TEXT, views INTEGER DEFAULT 0, likes INTEGER DEFAULT 0, comments INTEGER DEFAULT 0,
   shares INTEGER DEFAULT 0, updated REAL, UNIQUE(project_id, platform)
 );
+CREATE TABLE IF NOT EXISTS humor (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, kind TEXT, text TEXT, vote INTEGER, project_id INTEGER DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS locations (
   id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, name TEXT, description TEXT, style TEXT, image TEXT, uses INTEGER DEFAULT 0
 );

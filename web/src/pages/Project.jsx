@@ -4,7 +4,7 @@ import {
   IconArrowLeft, IconRefresh, IconPlayerStop, IconTrash, IconCheck, IconDownload, IconSend,
   IconBrandTelegram, IconBrandYoutube, IconBrandInstagram, IconBrandTiktok, IconPhoto, IconMovie, IconUser,
   IconLoader2, IconAlertTriangle, IconChevronDown, IconChevronUp, IconExternalLink, IconWand, IconDeviceFloppy, IconPlayerPlay,
-  IconLanguage, IconUserPlus, IconSparkles, IconCalendarPlus, IconPlus, IconScissors, IconX, IconMessage2, IconMapPin, IconAspectRatio, IconMovieOff, IconPlayerTrackNext, IconSparkles as IconMagic,
+  IconLanguage, IconUserPlus, IconSparkles, IconCalendarPlus, IconPlus, IconScissors, IconX, IconMessage2, IconMapPin, IconAspectRatio, IconMovieOff, IconPlayerTrackNext, IconSparkles as IconMagic, IconThumbUp, IconThumbDown,
 } from '@tabler/icons-react'
 import { get, post, put, del, usd, STAGES, FORMAT_LABEL, STYLE_LABEL } from '../api.js'
 import { fmtNum, Ava, AutoText, Badge, Bar, Btn, Card, Chips, Field, Modal, Seg, Toggle, VoicePick, fmtDate, fmtTime, fromLocalInput, toLocalInput, usePoll, useToast } from '../ui.jsx'
@@ -279,6 +279,16 @@ export default function Project() {
             )}
           </div>
 
+          {p.final && (
+            <div className="vote-bar">
+              <span>Смешно получилось?</span>
+              <span className="hint">ИИ учится на твоих оценках</span>
+              <div className="votes">
+                <button className={`vote ${p.vote > 0 ? 'on' : ''}`} onClick={() => post('/humor', { project_id: p.id, vote: 1 }).then(() => { toast('Запомнил — буду писать в таком духе'); load() })} aria-label="Смешно"><IconThumbUp size={18} /></button>
+                <button className={`vote ${p.vote < 0 ? 'on bad' : ''}`} onClick={() => post('/humor', { project_id: p.id, vote: -1 }).then(() => { toast('Понял — такой юмор больше не пишу'); load() })} aria-label="Не смешно"><IconThumbDown size={18} /></button>
+              </div>
+            </div>
+          )}
           {p.final && (
             <div className="subs-bar">
               <div className="subs-head"><span>Субтитры</span><span className="hint">{busy ? (p.stage === 'render' ? 'Пересобираю…' : 'ролик ещё делается') : 'меняется бесплатно'}</span></div>

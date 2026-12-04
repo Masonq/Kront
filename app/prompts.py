@@ -64,6 +64,22 @@ FORMAT_RULES = {
 }
 
 
+def taste():
+    """Вкус пользователя: что он лайкнул и что отклонил — эталон для всех шуток."""
+    from . import db
+    try:
+        good = [r["text"] for r in db.q("SELECT text FROM humor WHERE vote>0 ORDER BY id DESC LIMIT 12")]
+        bad = [r["text"] for r in db.q("SELECT text FROM humor WHERE vote<0 ORDER BY id DESC LIMIT 12")]
+    except Exception:
+        return ""
+    out = ""
+    if good:
+        out += "\nTHE USER'S SENSE OF HUMOR — he really laughed at these, write in THIS kind of humor: " + " ||| ".join(t[:300] for t in good)
+    if bad:
+        out += "\nHe did NOT find these funny — avoid this kind of jokes: " + " ||| ".join(t[:200] for t in bad)
+    return out
+
+
 COMEDY = """COMEDY RULES (write like a top stand-up comedian and a sketch writer, not like a corporate copywriter):
 - Real colloquial speech: short phrases, interruptions, slang, how people actually talk in a kitchen or a garage. Zero literary language, zero exposition.
 - Specific > generic: concrete brands-free details, numbers, objects ('девять тысяч за ёлку', not 'дорогая ёлка').
@@ -78,7 +94,7 @@ def punchup_messages(script, lang, mat=None):
     lang_name = LANGS.get(lang, "Russian")
     sys = (f"You are a punch-up writer for a viral comedy channel ({lang_name}). Make the lines and top_text FUNNIER and more natural-spoken, "
            "keep the same story, characters, scene count, ids and all visual fields exactly. Shorten flat lines, sharpen the punchline (funniest word last), "
-           "make speech sound like real people. " + COMEDY + (" Natural Russian mat is required, like real people." if mat == "must" else "")
+           "make speech sound like real people. " + COMEDY + taste() + (" Natural Russian mat is required, like real people." if mat == "must" else "")
            + " Return ONLY the full script JSON in the same schema.")
     return [{"role": "system", "content": sys}, {"role": "user", "content": json.dumps(script, ensure_ascii=False)}]
 
@@ -94,7 +110,7 @@ def script_messages(fmt, style, lang, idea, extra="", rubric=None, cast=None):
 {FORMAT_RULES[fmt]}
 Visual style of the whole video: {STYLES[style]['label']} — {STYLES[style]['prompt']}.
 Target language for top_text, lines, caption, hashtags: {lang_name}. Everything visual (look, setting, shot, action, camera, audio) must be in English.
-{COMEDY}
+{COMEDY}{taste()}
 Avoid real celebrities and copyrighted characters. No hate, no politics.
 {extra}
 {VOICES_TXT}
@@ -111,7 +127,7 @@ def ideas_messages(fmt, style, lang, topic, trends=None, hits=None):
 Formats: meme = one funny visual situation with a meme caption; dialog = short animated joke with 2–3 talking characters; fact = surprising true historical fact with a narrator.
 Give 8 diverse ideas for format(s): {fmts}. Language of ideas: {lang_name}.
 Rate each 1–10 for how hard people will laugh (honestly, most ideas are 5-7) and explain in a few words why.
-{COMEDY}
+{COMEDY}{taste()}
 A description of a funny situation is NOT a joke. For dialog ideas write the actual lines with the punchline last; for meme ideas the caption itself must be the punchline.
 Return ONLY JSON: {{"ideas":[{{"caption":"top caption","idea":"1 sentence: who, where, what happens","lines":[{{"who":"role","text":"line"}}],"format":"meme|dialog|fact","style":"photo|pixar|cartoon2d","score":8,"why":"short"}}]}}"""
     user = f"Topic/direction: {topic}" if topic else "Any topics: animals, everyday life, work, family, history, objects that come alive."
@@ -410,7 +426,7 @@ def ref_ideas_messages(a, lang, take=None, note="", avoid=None, mat=None):
               "3-8 short lines in the same rhythm, tone and type of jokes as the reference lines (rude/street if the reference is rude), "
               "with a strong punchline line at the end. Reference speech for style only (never copy lines): " + (a.get("transcript") or "")[:900] + ". "
               if talky else "")
-           + "Rate how funny/viral each one is 1-10 HONESTLY. No politics, no tragedies, no real celebrities. "
+           + taste() + " Rate how funny/viral each one is 1-10 HONESTLY. No politics, no tragedies, no real celebrities. "
            'Return ONLY JSON {"ideas":[{"caption":"top caption","idea":"what happens, 1-2 sentences","lines":[{"who":"name","text":"line"}],'
            '"score":8,"why":"why it is funny, few words"}]} (lines = [] only if the reference has no speech)')
     user = "Make the ideas."
@@ -429,10 +445,12 @@ def joke_ideas_messages(jokes, lang, mat=None, avoid=None):
     lang_name = LANGS.get(lang, "Russian")
     sys = ("IDEAS. You are a head writer of a viral comedy channel that acts out jokes as short animated/realistic skits (like viral 'bee and beekeeper' reels). "
            "From the list of today's best human-written jokes pick the 6 FUNNIEST ones that work as a 15-40 second skit with dialogue. "
-           "Skip anything political, ethnic, about tragedies or that needs reading to be funny. For each: funny casting with contrast "
+           "Skip anything political, ethnic, about tragedies or that needs reading to be funny. SKIP puns and wordplay (jokes built on a double meaning "
+           "of a word) — they die on screen. Prefer jokes that are funny when ACTED: dumb logic said with a straight face, rude everyday dialogue, "
+           "absurd situation, unexpected brutal honesty, a character who doesn't get it. For each: funny casting with contrast "
            "(animals acting like people, grannies, kids, office workers, objects...), place, and the dialogue lines. KEEP the joke's wording "
            "and especially the punchline almost exactly (it is proven funny), only trim and make it spoken. The punchline is the last line. "
-           + COMEDY + (" Natural Russian mat is allowed and welcome." if mat == "must" else "")
+           + COMEDY + taste() + (" Natural Russian mat is allowed and welcome." if mat == "must" else "")
            + f" Output language: {lang_name}. Rate 1-10 how hard people will laugh, honestly. "
            'Return ONLY JSON {"ideas":[{"caption":"short top caption or title","idea":"who, where, what happens - 1 sentence","lines":[{"who":"role","text":"line"}],"score":8,"why":"few words"}]}')
     user = "Today's jokes:\n" + "\n---\n".join(jokes[:45])
