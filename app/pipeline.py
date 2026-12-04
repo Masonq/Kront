@@ -285,6 +285,17 @@ async def _with_qa(p, kind, key, make, msgs_fn=None):
     return path
 
 
+def mat_rule(mat):
+    if mat == "must":
+        return ("SWEARING IS REQUIRED: characters speak like real people in a Russian street comedy sketch — natural Russian mat "
+                "(бля, блядь, нахуй, пиздец, охуеть, хули, ёб твою мать etc.) in most lines, placed where a real person would say it, "
+                "especially in the punchline. Mat adds flavor but the joke itself must still be genuinely funny. "
+                "No insults about ethnicity, religion, disability or sexuality. In English videos use equivalent strong profanity.")
+    if mat:
+        return "Light swearing is allowed if it makes the punchline land."
+    return "No swearing."
+
+
 # ---------- этапы ----------
 def _cast_payload(ids):
     out = []
@@ -319,7 +330,7 @@ def _apply_cast(p, sc):
 
 async def _write_script(p):
     """Комната сценаристов: 3 варианта с разных углов, редактор оценивает, лучший — основной."""
-    extra = "Light swearing is allowed if it makes the punchline land." if p["opts"].get("mat") else "No swearing."
+    extra = mat_rule(p["opts"].get("mat"))
     if p["opts"].get("ref_rule"):
         extra += "\nREFERENCE FORMAT (follow it closely, but new joke and new characters): " + p["opts"]["ref_rule"]
     cast = _cast_payload(p["opts"].get("cast"))

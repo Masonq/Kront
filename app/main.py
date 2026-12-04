@@ -203,6 +203,8 @@ async def create(body: dict):
     lang = body.get("lang") if body.get("lang") in LANGS else "ru"
     vm = body.get("video_model") if body.get("video_model") in VIDEO_MODELS else None
     opts = {k: body[k] for k in ("mat", "voice", "sub_mode", "rubric", "voices", "music", "fx") if k in body and body[k] not in (None, "")}
+    if body.get("mat") == "must" and fmt == "dialog":
+        opts["voices"] = "fixed"  # Veo может отклонять ролики с матом — говорим своими голосами
     if body.get("location") and str(body["location"]).isdigit():
         opts["location"] = int(body["location"])
     if fmt == "fact" and body.get("fact_mode") in ("kenburns", "veo"):

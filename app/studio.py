@@ -226,9 +226,10 @@ async def director(pid, message, scene_id=None):
         raise RuntimeError("Сценария ещё нет")
     opts = p["opts"]
     hist = opts.get("chat") or []
-    r = await llm.chat(prompts.director_messages(p["script"], {"music": pipeline.music_mode(p), "sub_mode": opts.get("sub_mode", "auto"),
-                                                               "fx": "on" if pipeline.fx_on(p) else "off"}, hist, message, scene_id),
-                       pid, "director", temperature=0.6)
+    msgs = prompts.director_messages(p["script"], {"music": pipeline.music_mode(p), "sub_mode": opts.get("sub_mode", "auto"),
+                                                               "fx": "on" if pipeline.fx_on(p) else "off"}, hist, message, scene_id)
+    msgs[0]["content"] += " " + pipeline.mat_rule(opts.get("mat"))
+    r = await llm.chat(msgs, pid, "director", temperature=0.6)
     raw = r.get("script") if isinstance(r.get("script"), dict) else p["script"]
     # сохраняем героев из труппы и id сцен
     new_sc = pipeline._clean_script(raw, p["format"])

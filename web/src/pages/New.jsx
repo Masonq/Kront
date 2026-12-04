@@ -366,7 +366,11 @@ export default function NewVideo() {
         {!motion && <Toggle value={f.review_script} onChange={set('review_script')} label="Показать сценарий перед генерацией" hint="Поправишь реплики до трат на картинки и видео" />}
         <Toggle value={f.review_frames} onChange={set('review_frames')} label="Проверить кадры перед оживлением" hint={motion ? 'Посмотришь позу героя до оживления' : 'ИИ и так проверяет каждый кадр, но можно посмотреть и самому'} />
         <Toggle value={f.publish_auto} onChange={set('publish_auto')} label="Сразу опубликовать, когда будет готов" hint="Во все подключённые каналы" />
-        {!motion && <Toggle value={f.mat} onChange={set('mat')} label="Можно мат" hint="Соцсети могут урезать охват" />}
+        {!motion && (
+          <Field label="Мат" hint={f.mat === 'must' ? 'Герои ругаются как в жизни, особенно в панчлайне. В диалогах — свои голоса героев: Veo может отказать в озвучке мата. Соцсети могут урезать охват' : f.mat ? 'Только если усиливает шутку. Соцсети могут урезать охват' : 'Чисто — максимальный охват'}>
+            <Seg value={f.mat === 'must' ? 'must' : f.mat ? 'ok' : 'no'} onChange={(v) => setF((x) => ({ ...x, mat: v === 'must' ? 'must' : v === 'ok', voices: v === 'must' ? 'fixed' : x.voices }))} options={[['no', 'Без мата'], ['ok', 'Можно'], ['must', 'Нужен мат']]} />
+          </Field>
+        )}
       </Card>
 
       <div className="create-bar">
