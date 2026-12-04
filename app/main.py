@@ -171,6 +171,17 @@ async def create(body: dict):
         opts["location"] = int(body["location"])
     if fmt == "fact" and body.get("fact_mode") in ("kenburns", "veo"):
         opts["fact_mode"] = body["fact_mode"]
+    if fmt == "remix":
+        if not str(body.get("ref_id") or "").isdigit():
+            raise HTTPException(400, "Выбери образец — ролик, который переигрываем")
+        opts["ref_id"] = int(body["ref_id"])
+        opts.setdefault("sub_mode", "none")
+        opts.setdefault("music", "off")
+        opts["fx"] = "off"
+        if body.get("top_text") is not None:
+            opts["top_text"] = str(body["top_text"])[:200]
+        body["review_script"] = False
+        body["review_frames"] = True
     if fmt == "motion":
         mv = str(body.get("motion_video") or "")
         if not mv.startswith("/media/motion/"):
@@ -264,6 +275,8 @@ async def save_script(pid: int, body: dict):
         raise HTTPException(404)
     if pid in pipeline._running:
         raise HTTPException(409, "Ролик сейчас генерируется — дождись паузы")
+    if p["format"] == "remix":
+        raise HTTPException(400, "В «Переиграть ролик» сцены задаёт оригинал — меняй подпись и героев")
     sc = pipeline._clean_script(body.get("script") or {}, p["format"], pipeline.scene_cap(p))
     db.update_project(pid, script=sc, title=sc.get("title") or p["title"])
     db.log(pid, "Сценарий изменён вручную")
@@ -461,6 +474,22 @@ async def ref_ideas(rid: int, body: dict):
     items = [i for i in (d.get("ideas") or []) if isinstance(i, dict) and i.get("idea")]
     items.sort(key=lambda i: -float(i.get("score") or 0))
     return items
+
+
+@app.get("/api/refs/{rid}/remix_price")
+async def remix_price(rid: int, quality: str = "final"):
+    import json as _j
+    r = db.q1("SELECT path, analysis FROM refs WHERE id=?", (rid,))
+    if not r:
+        raise HTTPException(404)
+    an = _j.loads(r["analysis"])
+    dur = float(an.get("duration") or 10)
+    shots = max(1, int(an.get("shots") or 1))
+    img = IMAGE_MODELS.get(db.get_setting("image_model") or "nano-banana-pro", {"credits": 18})["credits"]
+    res = "480p" if quality == "draft" else (db.get_setting("talk_resolution") or "720p")
+    sec = {"480p": 3, "720p": 12}[res]
+    credits = shots * img + dur * sec + 2
+    return {"usd": round(credits * 0.005, 2), "seconds": round(dur), "shots": shots, "res": res}
 
 
 @app.post("/api/refs/{rid}/reanalyze")

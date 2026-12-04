@@ -1,4 +1,4 @@
-import{c as H,a as K,r as n,g as S,j as a,C as p,F as i,B as l,I as X,d as Z,f as q,S as M,Z as A,K as G,i as T,U as J,p as j}from"./index-BYrIDZCe.js";import{I as L}from"./IconPhoto-BSRYznha.js";import{I as D}from"./IconUpload-B_SN8xYH.js";import{I as Q}from"./IconDeviceFloppy-DPm0bhSn.js";import{I as V}from"./IconTrash-rlCQ6zCb.js";/**
+import{c as H,a as K,r as n,g as S,j as a,C as p,F as i,B as l,I as X,d as Z,f as q,S as M,Z as A,K as G,i as T,U as J,p as j}from"./index-HLSlURq-.js";import{I as L}from"./IconPhoto-CBF5D1NV.js";import{I as D}from"./IconUpload-CekO-XJj.js";import{I as Q}from"./IconDeviceFloppy-CscTyAU-.js";import{I as V}from"./IconTrash-BPJu_S-r.js";/**
  * @license @tabler/icons-react v3.55.0 - MIT
  *
  * This source code is licensed under the MIT license.

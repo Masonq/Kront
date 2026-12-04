@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus, IconVideo, IconX, IconTrendingUp, IconUpload, IconWalk, IconMapPin, IconPhotoScan, IconMovie, IconLink, IconDownload, IconAlertTriangle, IconRefresh, IconThumbUp, IconThumbDown } from '@tabler/icons-react'
+import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus, IconVideo, IconX, IconTrendingUp, IconUpload, IconWalk, IconMapPin, IconPhotoScan, IconMovie, IconLink, IconDownload, IconAlertTriangle, IconRefresh, IconThumbUp, IconThumbDown, IconMasksTheater } from '@tabler/icons-react'
 import { api, get, post, usd, waitJob } from '../api.js'
 import { Ava, Btn, Card, Chips, Field, Modal, Seg, Toggle, useToast } from '../ui.jsx'
 
@@ -9,6 +9,7 @@ const FORMATS = [
   ['dialog', 'Мультик-диалог', 'Анекдот в 4–7 сценах, герои говорят голосами', IconMessages, 'f-dialog'],
   ['fact', 'Исторический факт', 'Рассказчик и сцены, только правдивые факты', IconBuildingBank, 'f-fact'],
   ['motion', 'Повтори движение', 'Твой герой повторяет танец или движение из видео', IconWalk, 'f-motion'],
+  ['remix', 'Переиграть ролик', 'Та же озвучка и подача, что в чужом ролике, но другие герои', IconMasksTheater, 'f-remix'],
 ]
 const STYLES = [
   ['photo', 'Фотореализм', 'Как в жизни', IconCamera, 's-photo'],
@@ -16,7 +17,7 @@ const STYLES = [
   ['cartoon2d', '2D-мульт', 'Рисованный', IconBrush, 's-2d'],
 ]
 const REF_TAKE = [['lines', 'Тот же диалог дословно'], ['format', 'Подачу и монтаж'], ['humor', 'Механику шутки'], ['caption', 'Подпись сверху'], ['situation', 'Ту же ситуацию по-своему'], ['chars', 'Похожих героев']]
-const SCENES = { meme: [1, 1], dialog: [5, 2], fact: [6, 1], motion: [1, 1] }
+const SCENES = { meme: [1, 1], dialog: [5, 2], fact: [6, 1], motion: [1, 1], remix: [1, 0] }
 
 export default function NewVideo() {
   const nav = useNavigate()
@@ -126,8 +127,15 @@ export default function NewVideo() {
 
   const draft = f.quality === 'draft'
   const motion = f.format === 'motion'
+  const remix = f.format === 'remix'
+  const [rprice, setRprice] = useState(null)
+  useEffect(() => {
+    if (!remix || !f.ref_id) { setRprice(null); return }
+    get(`/refs/${f.ref_id}/remix_price?quality=${f.quality}`).then(setRprice).catch(() => setRprice(null))
+  }, [remix, f.ref_id, f.quality])
   const est = useMemo(() => {
     if (!meta || !settings) return null
+    if (f.format === 'remix') return rprice ? rprice.usd : null
     const img0 = (meta.image_models[settings.image_model] || { credits: 18 }).credits
     if (f.format === 'motion') {
       const secs = Math.min(f.orientation === 'image' ? 10 : 30, f.motion_secs || 10)
@@ -143,7 +151,7 @@ export default function NewVideo() {
     const animated = f.format === 'fact' && f.fact_mode === 'kenburns' ? 2 : scenes
     const credits = img * (scenes + charsN) + clip * animated + (f.format === 'fact' ? 12 : 0) + music
     return credits * 0.005 + 0.04
-  }, [meta, settings, f.format, f.video_model, f.voices, f.cast, f.music, f.fact_mode, f.orientation, f.motion_secs, draft])
+  }, [meta, settings, f.format, f.video_model, f.voices, f.cast, f.music, f.fact_mode, f.orientation, f.motion_secs, draft, rprice])
 
   const loadIdeas = async () => {
     setIdeasOpen(true)
@@ -152,6 +160,8 @@ export default function NewVideo() {
   }
   const create = async () => {
     if (motion && !f.motion_video) return toast('Загрузи видео с движением', 'err')
+    if (remix && !f.ref_id) return toast('Выбери ролик, который переигрываем', 'err')
+    if (remix && !f.idea.trim()) return toast('Напиши, кто будет играть', 'err')
     try {
       const r = await post('/projects', f)
       nav(`/p/${r.id}`)
@@ -229,7 +239,7 @@ export default function NewVideo() {
         )}
       </Card>
 
-      {meta && !motion && (
+      {meta && !motion && !remix && (
         <>
           <div className="section-label">Рубрика <span className="sl-hint">необязательно</span></div>
           <div className="rubrics">
@@ -263,6 +273,37 @@ export default function NewVideo() {
           </button>
         ))}
       </div>
+
+      {remix && (
+        <Card title="Какой ролик переигрываем" sub="Голос, реплики, паузы и монтаж останутся как в оригинале — поменяются только герои">
+          {refs.filter((r) => !r.failed).length === 0 ? (
+            <p className="hint">Сначала добавь ролик выше в «По образцу» — файлом или ссылкой.</p>
+          ) : (
+            <div className="ref-list">
+              {refs.filter((r) => !r.failed).slice(0, 8).map((r) => (
+                <div key={r.id} className="ref-item">
+                  <button className={`ref-chip ${f.ref_id === r.id ? 'on' : ''}`} onClick={() => setF((x) => ({ ...x, ref_id: r.id, top_text: r.caption_text || '' }))}>
+                    {r.sheet && <img src={r.sheet} alt="" />}<span>{r.summary}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {f.ref_id && (
+            <>
+              <Field label="Кто играет" hint="Опиши героев: кто вместо кого. Можно выбрать вариант ниже или героя из труппы">
+                <input className="input" value={f.idea} onChange={(e) => set('idea')(e.target.value)} placeholder="Например: капибара в ушанке и капибара-жена в свитере" />
+              </Field>
+              <Field label="Подпись сверху" hint="Взял из оригинала — можно поменять">
+                <input className="input" value={f.top_text || ''} onChange={(e) => set('top_text')(e.target.value)} />
+              </Field>
+              {rprice && <div className="plan-line">Длина как в оригинале: {rprice.seconds} с · планов: {rprice.shots} · качество {rprice.res}</div>}
+              <RefIdeas key={`remix_${f.ref_id}`} refId={f.ref_id} lang={f.lang} take={['lines']} note="" mat={f.mat} value={f.idea}
+                onPick={(t) => set('idea')(t.replace(/^[^.]*\.\s*/, '').replace(/\s*Диалог:.*$/, ''))} />
+            </>
+          )}
+        </Card>
+      )}
 
       {motion && (
         <Card title="Видео с движением" sub="Танец или жест 3–30 секунд. Лучше, когда человек виден по пояс или целиком"
@@ -308,7 +349,7 @@ export default function NewVideo() {
         </Card>
       )}
 
-      <Card title="Локация" sub={myLocs.length ? 'Место действия из библиотеки — фон будет тем же' : 'В этом стиле пока нет. Сохраняй удачные места кнопкой «В локации»'}
+      {!remix && <Card title="Локация" sub={myLocs.length ? 'Место действия из библиотеки — фон будет тем же' : 'В этом стиле пока нет. Сохраняй удачные места кнопкой «В локации»'}
         right={<Link to="/cast?tab=locations" className="link-btn"><IconMapPin size={16} />Локации</Link>}>
         {myLocs.length > 0 && (
           <div className="loc-pick">
@@ -320,9 +361,9 @@ export default function NewVideo() {
             ))}
           </div>
         )}
-      </Card>
+      </Card>}
 
-      <Card>
+      {!remix && <Card>
         <Field label="Язык">
           <Seg value={f.lang} onChange={set('lang')} options={[['ru', 'Русский'], ['en', 'English']]} />
         </Field>
@@ -331,7 +372,7 @@ export default function NewVideo() {
           <textarea className="input" rows={motion ? 2 : 4} value={f.idea} onChange={(e) => set('idea')(e.target.value)}
             placeholder={motion ? 'Например: когда включили твой трек на свадьбе' : f.format === 'fact' ? 'Например: почему Наполеона считали низким' : f.format === 'meme' ? 'Например: медвежонок — глава семьи за ужином' : 'Например: пчела просит пчеловода воткнуть фумигатор'} />
         </Field>
-      </Card>
+      </Card>}
 
       {!motion && <Card title="Качество и звук" sub="Всё, кроме качества, можно поменять потом бесплатно">
         {f.format === 'fact' && (
@@ -342,7 +383,7 @@ export default function NewVideo() {
         <Field label="Качество" hint={draft ? 'Вдвое дешевле, видео попроще. Понравится — одной кнопкой переделаешь в хорошем качестве, картинки и текст останутся' : 'Сразу хорошее качество'}>
           <Seg value={f.quality} onChange={set('quality')} options={[['draft', 'Черновик — дёшево'], ['final', 'Сразу финал']]} />
         </Field>
-        {f.format === 'dialog' && (
+        {f.format === 'dialog' && !remix && (
           <Field label="Голоса героев" hint={f.voices === 'fixed' ? 'У каждого героя свой голос во всех сценах, губы двигаются под речь. Дешевле' : 'ИИ сам озвучивает каждую сцену — больше движения, но голос героя может меняться от сцены к сцене'}>
             <Seg value={f.voices} onChange={set('voices')} options={[['fixed', 'Свои голоса'], ['veo', 'Озвучка ИИ-видео']]} />
           </Field>
@@ -356,7 +397,7 @@ export default function NewVideo() {
         </Field>
       </Card>}
 
-      {!draft && !motion && (
+      {!draft && !motion && !remix && (
         <Card title="Чем оживлять" sub={f.format === 'dialog' && f.voices === 'fixed' ? 'Чем оживляем сцены без реплик. Говорящие сцены делаются отдельно, со своими голосами' : 'Чем картинки превращаются в видео. Дороже — красивее'}>
           <div className="models">
             {meta && Object.entries(meta.video_models).map(([k, m]) => (
@@ -370,10 +411,10 @@ export default function NewVideo() {
       )}
 
       <Card title="Как делать" sub="Где остановиться и показать тебе">
-        {!motion && <Toggle value={f.review_script} onChange={set('review_script')} label="Показать текст перед тем, как рисовать" hint="Поправишь реплики, пока потрачены только центы" />}
+        {!motion && !remix && <Toggle value={f.review_script} onChange={set('review_script')} label="Показать текст перед тем, как рисовать" hint="Поправишь реплики, пока потрачены только центы" />}
         <Toggle value={f.review_frames} onChange={set('review_frames')} label="Показать картинки перед оживлением" hint={motion ? 'Посмотришь позу героя до оживления' : 'ИИ и так ищет брак, но можно посмотреть самому — видео дороже картинок'} />
         <Toggle value={f.publish_auto} onChange={set('publish_auto')} label="Сразу выложить, когда будет готов" hint="Во все подключённые каналы" />
-        {!motion && (
+        {!motion && !remix && (
           <Field label="Мат" hint={f.mat === 'must' ? 'Герои ругаются как в жизни, особенно в панчлайне. В диалогах будут свои голоса героев — ИИ-видео часто отказывается озвучивать мат. Соцсети могут урезать охват' : f.mat ? 'Только если усиливает шутку. Соцсети могут урезать охват' : 'Чисто — максимальный охват'}>
             <Seg value={f.mat === 'must' ? 'must' : f.mat ? 'ok' : 'no'} onChange={(v) => setF((x) => ({ ...x, mat: v === 'must' ? 'must' : v === 'ok', voices: v === 'must' ? 'fixed' : x.voices }))} options={[['no', 'Без мата'], ['ok', 'Можно'], ['must', 'Нужен мат']]} />
           </Field>

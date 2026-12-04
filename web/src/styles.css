@@ -891,3 +891,5 @@ img.sheet { width: 400% !important; height: auto !important; max-width: none; ob
 .humor-v.good { background: rgba(61, 220, 151, 0.14); color: var(--green); }
 .humor-v.bad { background: rgba(255, 99, 99, 0.14); color: var(--red); }
 .humor-t { flex: 1; min-width: 0; color: #d6d6de; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.f-remix .pick-ico { background: linear-gradient(135deg, #ff6b9a, #ffb547); }
+.ref-list { align-items: flex-start; }

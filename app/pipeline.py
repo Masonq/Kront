@@ -413,6 +413,8 @@ def choose_variant(pid, n):
 
 async def _pipeline(pid):
     p = db.project(pid)
+    if p["format"] == "remix":
+        return await _remix(pid)
 
     # 1. Сценарий
     _set_progress(pid, "script", 0.2)
@@ -963,6 +965,188 @@ def _render(p, sc, clips, voices, music=None, sfx_files=None):
     return str(final), total, str(cov)
 
 
+# ---------- «Переиграть ролик»: та же озвучка, другие герои ----------
+def _ref(p):
+    r = db.q1("SELECT * FROM refs WHERE id=?", (int(p["opts"].get("ref_id") or 0),))
+    if not r or not Path(r["path"]).exists():
+        raise RuntimeError("Файл образца не найден — загрузи ролик заново")
+    return r, json.loads(r["analysis"])
+
+
+def _remix_plan(p, src, an):
+    """Планы по склейкам оригинала; длинные планы режутся на куски до 14 с (ограничение модели губ)."""
+    from . import extras
+    dur = render.duration(src) or 10
+    cuts = [t for t in extras.cut_times(src) if 0.6 < t < dur - 0.6]
+    bounds = [0.0] + cuts + [dur]
+    shots = []
+    for i in range(len(bounds) - 1):
+        a, b = bounds[i], bounds[i + 1]
+        if b - a < 0.5 and shots:
+            shots[-1]["b"] = b
+            continue
+        shots.append({"a": a, "b": b, "shot": len(shots)})
+    scenes = []
+    for sh in shots:
+        n = max(1, int(-(-(sh["b"] - sh["a"]) // 14)))
+        step = (sh["b"] - sh["a"]) / n
+        for k in range(n):
+            scenes.append({"id": f"s{len(scenes) + 1}", "a": round(sh["a"] + k * step, 2), "b": round(sh["a"] + (k + 1) * step, 2),
+                           "shot_n": sh["shot"], "part": k})
+    return scenes[:40]
+
+
+async def _remix(pid):
+    p = db.project(pid)
+    r, an = _ref(p)
+    src = Path(r["path"])
+    o = p["opts"]
+    style = p["style"]
+    d = pdir(p)
+    # 1. План
+    _set_progress(pid, "script", 0.3)
+    if not p["script"].get("scenes"):
+        scenes = await asyncio.to_thread(_remix_plan, p, src, an)
+        sc = {"title": o.get("title") or (an.get("caption_text") or an.get("summary") or "Ремейк")[:60],
+              "top_text": o.get("top_text") if o.get("top_text") is not None else (an.get("caption_text") or ""),
+              "characters": [], "setting": "", "caption": an.get("caption_text") or "", "hashtags": [],
+              "scenes": [{"id": s["id"], "in_shot": [], "speaker": "", "line": "", "emotion": "", "camera": "",
+                          "shot": f"План {s['shot_n'] + 1}" + (f", часть {s['part'] + 1}" if s["part"] else ""), "action": "",
+                          "seconds": 0, "a": s["a"], "b": s["b"], "shot_n": s["shot_n"], "part": s["part"]} for s in scenes]}
+        db.update_project(pid, script=sc, title=nice_title(sc["title"], sc, p["idea"]))
+        db.log(pid, f"Разбил оригинал на {len(scenes)} частей по планам — озвучка остаётся оригинальной")
+        p = db.project(pid)
+    sc = p["script"]
+    scenes = sc["scenes"]
+    # звук оригинала целиком и по кускам
+    full_audio = d / "orig_audio.wav"
+    if not full_audio.exists():
+        await asyncio.to_thread(render.run, ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn", "-ac", "2", "-ar", "48000", str(full_audio)])
+    who = (p["idea"] or o.get("look") or "funny animals acting like people").strip()
+    who_en = who
+    try:
+        from . import studio
+        who_en = await studio.to_en(who)
+    except Exception:
+        pass
+    cast_refs = []
+    for cid in o.get("cast") or []:
+        c = db.q1("SELECT * FROM cast_members WHERE id=?", (cid,))
+        if c and c["image"] and "/media/" in c["image"]:
+            f = MEDIA_DIR / c["image"].split("/media/", 1)[1]
+            if f.exists():
+                cast_refs.append(public_url(p, f))
+                who_en += f"; {c['name']}: {c['look']}"
+    # 2. Кадры: один на план (куски одного плана берут ту же картинку)
+    _set_progress(pid, "frames", 0)
+    frames = {}
+    shots_done = {}
+    for s in scenes:
+        if s["shot_n"] in shots_done:
+            frames[s["id"]] = shots_done[s["shot_n"]]
+            continue
+        mid = (s["a"] + s["b"]) / 2
+        orig = d / f"orig_{s['shot_n']}.jpg"
+        if not orig.exists():
+            await asyncio.to_thread(render.run, ["ffmpeg", "-y", "-v", "error", "-ss", f"{mid:.2f}", "-i", str(src), "-frames:v", "1",
+                                                 "-vf", "scale=1080:-2", "-q:v", "3", str(orig)])
+        pr = prompts.remix_frame_prompt(style, who_en)
+        sig = _sig("remix", style, who_en, orig.name, len(cast_refs))
+
+        async def make(s=s, pr=pr, sig=sig, orig=orig):
+            return await _kie_asset(p, "frame", s["id"], *_image_input(p, pr, [public_url(p, orig)] + cast_refs, "9:16"), ".png", sig)
+        path = await _with_qa(p, "frame", s["id"], make, lambda url: prompts.qa_frame_messages(url, {"shot": "remake", "in_shot": []}, []))
+        frames[s["id"]] = path
+        shots_done[s["shot_n"]] = path
+        _set_progress(pid, "frames", len(frames) / len(scenes))
+    for s in scenes:
+        if s["id"] not in frames:
+            continue
+        a = db.ensure_asset(pid, "frame", s["id"])
+        if a["status"] != "done" or a["path"] != frames[s["id"]]:
+            db.update_asset(a["id"], status="done", path=frames[s["id"]], prompt="same-shot", error="")
+    p = db.project(pid)
+    if p["review_frames"] and not p["opts"].get("ok_frames"):
+        db.update_project(pid, status="review", review="frames")
+        db.log(pid, "Кадры с новыми героями готовы — проверь перед оживлением")
+        return
+    # 3. Оживление под оригинальный голос
+    _set_progress(pid, "animate", 0)
+    clips = {}
+    prev_clip = {}
+    for i, s in enumerate(scenes):
+        seg = d / f"orig_{s['id']}.mp3"
+        if not seg.exists():
+            await asyncio.to_thread(render.run, ["ffmpeg", "-y", "-v", "error", "-ss", f"{s['a']:.2f}", "-t", f"{s['b'] - s['a']:.2f}",
+                                                 "-i", str(full_audio), "-ac", "1", "-b:a", "128k", str(seg)])
+        start_img = frames[s["id"]]
+        if s.get("part") and s["shot_n"] in prev_clip:
+            start_img = await asyncio.to_thread(_cont_frame, p, s, prev_clip[s["shot_n"]])
+        prompt = (f"{STYLES[style]['label']} style. The characters act exactly like in a live-action comedy sketch: natural gestures, "
+                  "the one who speaks moves the mouth in sync with the voice, the listener reacts. Keep the exact look of the image. No text.")
+        inp = _talk_input(p, prompt, public_url(p, start_img), public_url(p, seg))
+        sig = _sig("remix-talk", quality(p), Path(start_img).name, seg.name)
+
+        async def mk(s=s, inp=inp, sig=sig):
+            return await _kie_asset(p, "clip", s["id"], *inp, ".mp4", sig)
+        clips[s["id"]] = await mk()
+        prev_clip[s["shot_n"]] = clips[s["id"]]
+        _set_progress(pid, "animate", (i + 1) / len(scenes))
+    # 4. Склейка: картинка новая, звук — оригинал целиком
+    _set_progress(pid, "render", 0.2)
+    final, dur, cov = await asyncio.to_thread(_render_remix, p, sc, clips, full_audio)
+    db.update_project(pid, final=final, duration=dur, cover=cov, status="done", stage="done", progress=100, review="")
+    db.log(pid, f"Ролик готов ({dur:.0f} с)")
+    p = db.project(pid)
+    if p["publish_auto"] and not p["opts"].get("published_auto"):
+        from . import publish
+        opts = p["opts"]
+        opts["published_auto"] = True
+        db.update_project(pid, opts=opts)
+        await publish.publish_all(pid)
+
+
+def _render_remix(p, sc, clips, full_audio):
+    d = pdir(p)
+    work = d / "render"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir()
+    parts = []
+    for i, s in enumerate(sc["scenes"]):
+        L = max(0.3, s["b"] - s["a"])
+        part = work / f"p{i:02d}.mp4"
+        cd = render.duration(clips[s["id"]]) or L
+        render.normalize(clips[s["id"]], part, 0, min(cd, L), target=L, mute=True)
+        parts.append(part)
+    base = work / "base.mp4"
+    render.concat(parts, base)
+    total = render.duration(base)
+    st = db.all_settings()
+    mode = p["opts"].get("sub_mode") or "none"
+    events = []
+    if mode in ("word", "phrase"):
+        events = [(w, a, b, 0) for w, a, b in render.transcribe_words(full_audio, p["lang"]) if a < total]
+    ass = work / "subs.ass"
+    render.build_ass(ass, total, sc.get("top_text", ""), events, mode if events else "none", st.get("brand_handle", ""),
+                     st.get("watermark_pos", "bottom"), float(st.get("watermark_opacity") or 0.55))
+    logo = st.get("brand_logo")
+    logo_path = (MEDIA_DIR / logo.split("/media/", 1)[1]) if logo and "/media/" in logo else None
+    final = d / f"final_{int(time.time())}.mp4"
+    render.finalize(base, ass, final, logo_path, st.get("watermark_pos", "bottom"), float(st.get("watermark_opacity") or 0.55),
+                    narration=full_audio, bed_volume=0.0)
+    cov = d / f"cover_{int(time.time())}.jpg"
+    first = db.asset(p["id"], "frame", sc["scenes"][0]["id"]) if sc.get("scenes") else None
+    if first and first.get("path") and Path(first["path"]).exists():
+        render.run(["ffmpeg", "-y", "-v", "error", "-i", first["path"], "-vf", "scale=540:-1", "-q:v", "4", str(cov)])
+    else:
+        render.cover(final, cov, 0.5)
+    for old in d.glob("final_*.mp4"):
+        if old != final:
+            old.unlink(missing_ok=True)
+    return str(final), total, str(cov)
+
+
 # ---------- пересборка без генерации ----------
 def rerender(pid):
     """Пересобрать готовый ролик из уже готовых частей: ничего не заказывается и не оплачивается."""
@@ -982,6 +1166,17 @@ async def _rerender(pid):
         p = db.project(pid)
         sc = p["script"]
         scenes = sc.get("scenes") or []
+        if p["format"] == "remix":
+            clips = {s["id"]: (db.asset(pid, "clip", s["id"]) or {}).get("path") for s in scenes}
+            fa = pdir(p) / "orig_audio.wav"
+            if not all(c and Path(c).exists() for c in clips.values()) or not fa.exists():
+                db.log(pid, "Пересборка пропущена: не все части готовы (ничего не заказывал)", "warn")
+                return
+            db.update_project(pid, status="running", stage="render", progress=95)
+            final, dur, cov = await asyncio.to_thread(_render_remix, p, sc, clips, fa)
+            db.update_project(pid, final=final, duration=dur, cover=cov, status="done", stage="done", progress=100)
+            db.log(pid, f"Пересобрано без генерации ({dur:.0f} с)")
+            return
         done = {(a["kind"], a["key"]): a["path"] for a in db.assets(pid)
                 if a["status"] == "done" and a["path"] and Path(a["path"]).exists()}
         clips = {s["id"]: done.get(("clip", s["id"])) for s in scenes}

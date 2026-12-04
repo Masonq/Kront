@@ -276,6 +276,7 @@ def reference_messages(sheet_url, transcript, facts=None):
            f"Video duration: {facts.get('duration')} s. Detected hard cuts (camera changes): {facts.get('cuts')}. "
            "Transcript has timestamps. Return ONLY JSON: {\"format\":\"meme|dialog|fact\",\"style\":\"photo|pixar|cartoon2d\","
            "\"summary\":\"what happens, 1-2 sentences in Russian\",\"why_works\":\"why it is funny/engaging, in Russian\","
+           "\"caption_text\":\"the exact on-screen caption text as written in the video (Russian as is) or ''\","
            "\"top_text_pattern\":\"pattern of the on-screen caption, e.g. 'Мужик, который <...>, приходит домой' or ''\","
            "\"subtitles\":\"word|phrase|none\",\"shots\":<number of distinct camera shots>,"
            "\"camera\":\"precise English description of framing and camera: angle, distance, movement, e.g. 'static eye-level shot over the "
@@ -457,3 +458,10 @@ def joke_ideas_messages(jokes, lang, mat=None, avoid=None):
     if avoid:
         user += "\nAlready used, pick others: " + " | ".join(avoid[-12:])
     return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
+
+
+def remix_frame_prompt(style, who, extra=""):
+    return (f"Recreate THIS exact frame with the same room, camera angle, framing, lighting, composition and poses, "
+            f"but replace every person with: {who}. Each new character takes the exact place, pose, gesture and clothing role "
+            f"of the person they replace (adapt clothes to the new character, keep props they hold). {STYLES[style]['prompt']}. "
+            f"{extra} Remove ALL on-screen text, captions, subtitles, logos and watermarks. No text in the image.")

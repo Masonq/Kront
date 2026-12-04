@@ -128,6 +128,8 @@ def scene_clip_kind(p, s, idx=None):
     fmt = p["format"]
     if fmt == "motion":
         return "motion"
+    if fmt == "remix":
+        return "talk"
     if fmt == "fact" and pipeline.fact_mode(p) == "kenburns" and s["id"] not in pipeline.key_scenes(p["script"]):
         return "kb"
     if fmt == "dialog" and pipeline.voice_mode(p) == "fixed" and (s.get("line") or "").strip():

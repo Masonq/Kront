@@ -179,7 +179,7 @@ export default function Project() {
   const tabsEl = (where) => (
 <div className={`ptabs ${where}`}>
         {[['video', 'Ролик', null], ['scenes', motion ? 'Сцена' : 'Сцены', scenes.length || null], ['director', 'Правки', null], ['publish', 'Выложить', Object.values(p.pubs || {}).filter((x) => x.status === 'done').length || null]]
-          .filter(([k]) => !(k === 'director' && motion))
+          .filter(([k]) => !(k === 'director' && locked))
           .map(([k, l, n]) => (
             <button key={k} className={`${rtab === k ? 'on' : ''} ${k === 'video' ? 'm-only' : ''}`} onClick={() => setTab(k)}>{l}{n ? <span className="ptab-n">{n}</span> : null}</button>
           ))}
@@ -192,6 +192,8 @@ export default function Project() {
   const stageIdx = Math.max(0, STAGES.findIndex(([k]) => k === (p.status === 'done' ? 'done' : p.stage)))
   const stages = STAGES.filter(([k]) => (k !== 'voice' || p.format === 'fact' || fixedVoices) && (k !== 'script' || p.format !== 'motion'))
   const motion = p.format === 'motion'
+  const remix = p.format === 'remix'
+  const locked = motion || remix
   const frame1 = scenes[0] && am[`frame:${scenes[0].id}`]
   const cost = p.credits * 0.005 + p.usd
   const isDraft = p.quality === 'draft'
@@ -412,7 +414,7 @@ export default function Project() {
             </Card>
           )}
 
-          {rtab === 'scenes' && <Card title="Сцены" sub={motion ? 'Поза героя перед движением' : p.format === 'fact' ? 'Текст рассказчика и картинка к нему' : 'Кто что говорит и что видно в кадре'}
+          {rtab === 'scenes' && <Card title="Сцены" sub={remix ? 'Части по планам оригинала — одна картинка на план' : motion ? 'Поза героя перед движением' : p.format === 'fact' ? 'Текст рассказчика и картинка к нему' : 'Кто что говорит и что видно в кадре'}
             right={dirty && <Btn small kind="primary" icon={IconDeviceFloppy} onClick={saveScript}>Сохранить</Btn>}>
             <Field label="Подпись сверху" hint="Текст вверху на весь ролик. Пусто — без подписи. Меняется бесплатно">
               <input className="input" value={sc.top_text || ''} disabled={!editable} onChange={(e) => upd((d) => { d.top_text = e.target.value })} />
@@ -431,9 +433,9 @@ export default function Project() {
                           <option value="">Без слов</option>
                           {chars.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                         </select>
-                      ) : <span className="scene-who">{motion ? 'Поза героя' : charName(s.speaker) || '—'}</span>}
+                      ) : <span className="scene-who">{remix ? `${s.shot}${s.b ? ` · ${(s.b - s.a).toFixed(1)} с` : ''}` : motion ? 'Поза героя' : charName(s.speaker) || '—'}</span>}
                       <SceneStatus fr={fr} cl={cl} />
-                      {editable && scenes.length > 1 && <button className="icon-btn sm danger" onClick={() => removeScene(i)} aria-label="Удалить сцену" title="Удалить сцену"><IconTrash size={16} /></button>}
+                      {editable && !locked && scenes.length > 1 && <button className="icon-btn sm danger" onClick={() => removeScene(i)} aria-label="Удалить сцену" title="Удалить сцену"><IconTrash size={16} /></button>}
                     </div>
                     <div className="scene-main">
                       <div className="scene-media">
@@ -446,7 +448,7 @@ export default function Project() {
                         ) : (
                           <div className="scene-thumb empty">{fr?.status === 'working' ? <IconLoader2 size={20} className="spin" /> : <IconPhoto size={22} stroke={1.4} />}</div>
                         )}
-                        {editable && scenes.length > 1 && (
+                        {editable && !locked && scenes.length > 1 && (
                           <div className="scene-move">
                             <button className="icon-btn sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Выше"><IconChevronUp size={16} /></button>
                             <button className="icon-btn sm" disabled={i === scenes.length - 1} onClick={() => move(i, 1)} aria-label="Ниже"><IconChevronDown size={16} /></button>
@@ -454,18 +456,18 @@ export default function Project() {
                         )}
                       </div>
                       <div className="scene-body">
-                        {!motion && (s.speaker || p.format !== 'meme') ? (
+                        {!locked && (s.speaker || p.format !== 'meme') ? (
                           <AutoText className="line" minRows={2} value={s.line} disabled={!editable} placeholder={p.format === 'fact' ? 'Текст рассказчика' : 'Реплика'}
                             onChange={(e) => upd((d) => { d.scenes[i].line = e.target.value })} />
                         ) : (
-                          <span className="scene-plain">{motion ? 'Герой стоит в позе, с которой начнётся движение' : 'Без слов — смешно за счёт картинки и подписи'}</span>
+                          <span className="scene-plain">{remix ? 'Голос из оригинала — герои двигают губами под него' : motion ? 'Герой стоит в позе, с которой начнётся движение' : 'Без слов — смешно за счёт картинки и подписи'}</span>
                         )}
-                        <details className="scene-more" open={!s.shot}>
+                        {!remix && <details className="scene-more" open={!s.shot}>
                           <summary>Что в кадре <IconChevronDown size={14} /></summary>
                           <textarea className="input small" rows={4} value={s.shot} disabled={!editable} placeholder="Опиши, что видно в кадре" onChange={(e) => upd((d) => { d.scenes[i].shot = e.target.value })} />
                           <input className="input small" value={s.action} disabled={!editable} placeholder="Что происходит, движение" onChange={(e) => upd((d) => { d.scenes[i].action = e.target.value })} />
                           <input className="input small" value={s.camera} disabled={!editable} placeholder="Камера" onChange={(e) => upd((d) => { d.scenes[i].camera = e.target.value })} />
-                        </details>
+                        </details>}
                       </div>
                     </div>
                     <QaNote fr={fr} cl={cl} />
@@ -474,7 +476,7 @@ export default function Project() {
                     )}
                     {(fr || cl) && editable && (
                       <div className="scene-actions">
-                        {s.id && !motion && <Btn small icon={IconMessage2} onClick={() => askScene(s.id)}>Изменить словами</Btn>}
+                        {s.id && !locked && <Btn small icon={IconMessage2} onClick={() => askScene(s.id)}>Изменить словами</Btn>}
                         {fr && <Btn small icon={IconPhoto} onClick={act('regen', { kind: 'frame', key: s.id }, `Перерисовываю кадр ${i + 1}`)}>Кадр<span className="tag-price">{price(sp[s.id]?.frame)}</span></Btn>}
                         {cl && <Btn small icon={IconMovie} onClick={act('regen', { kind: 'clip', key: s.id }, `Переделываю видео сцены ${i + 1}`)}>{sp[s.id]?.kind === 'kb' ? 'Движение' : 'Видео'}<span className="tag-price">{price(sp[s.id]?.clip)}</span></Btn>}
                         {cl?.url && p.final && <Btn small icon={IconScissors} onClick={() => setTrimOpen((x) => ({ ...x, [s.id]: !x[s.id] }))}>{trim ? `−${(trim[0] + trim[1]).toFixed(1)} с` : 'Обрезать'}</Btn>}
@@ -485,7 +487,7 @@ export default function Project() {
                 )
               })}
             </div>
-            {editable && !motion && <button className="add-scene" onClick={addScene}><IconPlus size={18} />Добавить сцену</button>}
+            {editable && !locked && <button className="add-scene" onClick={addScene}><IconPlus size={18} />Добавить сцену</button>}
             {dirty && (
               <div className="save-bar">
                 <span className="hint">{p.status === 'done' ? 'Переделаются только изменённые и новые сцены' : 'Есть несохранённые правки'}</span>
@@ -709,6 +711,11 @@ function Stages({ p, am, motion, fixedVoices, logOpen, setLogOpen }) {
   const total = p.credits * 0.005 + p.usd
   const text = (k) => {
     if (k === 'voice') return p.format === 'fact' ? 'Рассказчик читает текст — у каждого факта один и тот же голос' : 'У каждого героя свой постоянный голос, губы подстраиваются под речь'
+    if (p.format === 'remix') {
+      if (k === 'script') return 'Делим оригинал по планам и вырезаем его озвучку — она останется как есть'
+      if (k === 'frames') return 'Рисуем каждый план заново: та же комната, ракурс и позы, но новые герои'
+      if (k === 'animate') return 'Герои двигают губами и жестикулируют под оригинальный голос'
+    }
     if (k === 'animate' && motion) return 'Твой герой повторяет движение из видео-образца'
     if (k === 'animate' && p.fact_mode === 'kenburns') return 'Две главные сцены — настоящее видео, остальные — плавное движение по картинке (бесплатно)'
     if (k === 'script' && motion) return 'ИИ придумывает подпись и текст поста'

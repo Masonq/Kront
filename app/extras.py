@@ -415,15 +415,19 @@ async def analyze_reference(path, replace_id=None):
     return res
 
 
-def _count_cuts(path):
-    """Сколько монтажных склеек в ролике (смена плана)."""
+def cut_times(path):
+    """Моменты монтажных склеек (секунды)."""
     import subprocess
     try:
         r = subprocess.run(["ffmpeg", "-v", "info", "-i", str(path), "-vf", "scale=320:-2,select='gt(scene,0.32)',showinfo",
-                            "-an", "-f", "null", "-"], capture_output=True, text=True, timeout=120)
-        return r.stderr.count("pts_time:")
+                            "-an", "-f", "null", "-"], capture_output=True, text=True, timeout=180)
+        return [round(float(x), 2) for x in re.findall(r"pts_time:([\d.]+)", r.stderr)]
     except Exception:
-        return 0
+        return []
+
+
+def _count_cuts(path):
+    return len(cut_times(path))
 
 
 # ---------- фоновые задачи ----------

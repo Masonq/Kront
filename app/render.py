@@ -101,6 +101,24 @@ def audio16k(path):
     return np.frombuffer(p.stdout, dtype=np.int16).astype("float32") / 32768.0
 
 
+def transcribe_words(path, lang="ru"):
+    """Слова с таймингами из любого звука (для субтитров к оригинальной озвучке)."""
+    m = _whisper_model()
+    if not m:
+        return []
+    try:
+        segs, _ = m.transcribe(audio16k(path), language=lang, word_timestamps=True, vad_filter=True)
+        out = []
+        for s in segs:
+            for w in (s.words or []):
+                t = w.word.strip()
+                if t:
+                    out.append((t, float(w.start), float(w.end)))
+        return out
+    except Exception:
+        return []
+
+
 def speech_words(path):
     """Сколько слов речи слышно в клипе (0 — речи нет). Для поиска «лишней» озвучки, которую придумало ИИ-видео."""
     m = _whisper_model()
