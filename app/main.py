@@ -262,7 +262,7 @@ async def save_script(pid: int, body: dict):
         raise HTTPException(404)
     if pid in pipeline._running:
         raise HTTPException(409, "Ролик сейчас генерируется — дождись паузы")
-    sc = pipeline._clean_script(body.get("script") or {}, p["format"])
+    sc = pipeline._clean_script(body.get("script") or {}, p["format"], pipeline.scene_cap(p))
     db.update_project(pid, script=sc, title=sc.get("title") or p["title"])
     db.log(pid, "Сценарий изменён вручную")
     if p["status"] == "done":
@@ -845,6 +845,16 @@ async def delete(pid: int):
 
 @app.post("/api/ideas")
 async def ideas(body: dict):
+    if body.get("source") == "jokes":
+        jokes = extras.jokes_list()
+        if not jokes:
+            jokes = await extras.fetch_jokes()
+        if not jokes:
+            raise HTTPException(503, "Не получилось загрузить анекдоты — попробуй «Придумать новое»")
+        d = await llm.chat(prompts.joke_ideas_messages(jokes, body.get("lang") or "ru", body.get("mat"), body.get("avoid") or []), None, "ideas", 0.9)
+        items = [dict(i, format="dialog") for i in (d.get("ideas") or []) if isinstance(i, dict) and i.get("lines")]
+        items.sort(key=lambda i: -float(i.get("score") or 0))
+        return items
     fmt = body.get("format") or ""
     tr = extras.trends_text() if body.get("trends", True) else None
     hits = []

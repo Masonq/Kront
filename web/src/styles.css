@@ -874,3 +874,4 @@ img.sheet { width: 400% !important; height: auto !important; max-width: none; ob
 .idea-lines b { color: var(--acc); font-weight: 650; }
 .old-ref { flex-wrap: wrap; align-items: center; }
 .old-ref span { flex: 1; min-width: 180px; }
+.src-seg { margin-bottom: 8px; } .src-hint { margin: 0 0 12px; }

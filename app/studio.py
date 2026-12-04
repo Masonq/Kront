@@ -177,6 +177,7 @@ def estimate_changes(p, new_sc, new_opts=None):
     old_s = {s["id"]: s for s in old.get("scenes", [])}
     set_changed = (old.get("setting") or "") != (new_sc.get("setting") or "")
     np_ = dict(p, script=new_sc)
+    seen_vis = set()
     for i, s in enumerate(new_sc.get("scenes", []), 1):
         o = old_s.get(s["id"])
         vis = (not o or set_changed or bool(set(s.get("in_shot", [])) & changed_chars)
@@ -185,9 +186,13 @@ def estimate_changes(p, new_sc, new_opts=None):
         act = not o or (o.get("action") or "") != (s.get("action") or "")
         kind = scene_clip_kind(np_, s)
         parts = []
-        if vis and not (p["opts"].get("continuous") and i > 1):
-            cr += pr["image"]
+        vkey = (s.get("shot"), s.get("camera"), tuple(s.get("in_shot") or []), s.get("speaker"),
+                "" if p["opts"].get("remake") else s.get("emotion"))
+        if vis:
+            if not (p["opts"].get("continuous") and i > 1) and vkey not in seen_vis:
+                cr += pr["image"]
             parts.append("кадр")
+        seen_vis.add(vkey)
         if line and (s.get("line") or "").strip() and (p["format"] == "fact" or kind == "talk"):
             cr += pr["voice"]
             parts.append("озвучка")
@@ -229,10 +234,10 @@ async def director(pid, message, scene_id=None):
     msgs = prompts.director_messages(p["script"], {"music": pipeline.music_mode(p), "sub_mode": opts.get("sub_mode", "auto"),
                                                                "fx": "on" if pipeline.fx_on(p) else "off"}, hist, message, scene_id)
     msgs[0]["content"] += " " + pipeline.mat_rule(opts.get("mat"))
-    r = await llm.chat(msgs, pid, "director", temperature=0.6)
+    r = await llm.chat(msgs, pid, "director", temperature=0.6, max_tokens=16000 if opts.get("remake") else 6000)
     raw = r.get("script") if isinstance(r.get("script"), dict) else p["script"]
     # сохраняем героев из труппы и id сцен
-    new_sc = pipeline._clean_script(raw, p["format"])
+    new_sc = pipeline._clean_script(raw, p["format"], pipeline.scene_cap(p))
     if scene_id:
         # правка одной сцены: остальное остаётся как было, даже если модель что-то тронула
         old = p["script"]
@@ -240,7 +245,7 @@ async def director(pid, message, scene_id=None):
         if ns:
             keep = json.loads(json.dumps(old))
             keep["scenes"] = [ns if s["id"] == scene_id else s for s in keep["scenes"]]
-            new_sc = pipeline._clean_script(keep, p["format"])
+            new_sc = pipeline._clean_script(keep, p["format"], pipeline.scene_cap(p))
     old_c = {c["id"]: c for c in p["script"].get("characters", [])}
     for c in new_sc["characters"]:
         if c["id"].startswith("cast") and c["id"] in old_c:

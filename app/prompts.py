@@ -110,8 +110,10 @@ def ideas_messages(fmt, style, lang, topic, trends=None, hits=None):
     sys = f"""IDEAS. You generate ideas for viral vertical AI videos (Reels/TikTok/Shorts).
 Formats: meme = one funny visual situation with a meme caption; dialog = short animated joke with 2–3 talking characters; fact = surprising true historical fact with a narrator.
 Give 8 diverse ideas for format(s): {fmts}. Language of ideas: {lang_name}.
-Rate each 1–10 for viral potential (honestly) and explain in a few words why.
-Return ONLY JSON: {{"ideas":[{{"idea":"1–2 sentences","format":"meme|dialog|fact","style":"photo|pixar|cartoon2d","score":8,"why":"short"}}]}}"""
+Rate each 1–10 for how hard people will laugh (honestly, most ideas are 5-7) and explain in a few words why.
+{COMEDY}
+A description of a funny situation is NOT a joke. For dialog ideas write the actual lines with the punchline last; for meme ideas the caption itself must be the punchline.
+Return ONLY JSON: {{"ideas":[{{"caption":"top caption","idea":"1 sentence: who, where, what happens","lines":[{{"who":"role","text":"line"}}],"format":"meme|dialog|fact","style":"photo|pixar|cartoon2d","score":8,"why":"short"}}]}}"""
     user = f"Topic/direction: {topic}" if topic else "Any topics: animals, everyday life, work, family, history, objects that come alive."
     if hits:
         user += ("\nPROVEN VIRAL FORMATS the user saved (these videos went viral). Make at least half of the ideas in these formats: "
@@ -332,8 +334,10 @@ def ref_rule(a, take=None, note=""):
             "keeping who says what (you may only fix obvious speech-recognition mistakes; keep swearing as is): "
             + json.dumps(dl[:60], ensure_ascii=False)
             + ". Map each reference speaker to a new character (different species/people than the reference: "
-            + (a.get("characters_ref") or "") + "). One scene per speaker turn; consecutive lines of the same speaker go into one scene. "
-            "If the dialogue is longer than 10 scenes, keep the funniest continuous part that has a setup and the punchline, max 10 scenes. "
+            + (a.get("characters_ref") or "") + "). One scene per speaker turn; consecutive lines of the same speaker go into one scene (max ~12 seconds of speech per scene). "
+            "Use the WHOLE dialogue from start to end — do not cut it (up to 30 scenes). "
+            "Use a small set of camera setups (2-4) and write EXACTLY the same 'shot' and 'camera' text every time a setup repeats — "
+            "identical shots reuse the same picture, which saves money. "
             "The 'line' field may be longer than 12 words in this mode. Reproduce the reference camera framing and acting/emotions for each line.")
         if (note or "").strip():
             parts.append("USER WISH about the new characters/setting (most important): " + note.strip()[:500])
@@ -418,4 +422,20 @@ def ref_ideas_messages(a, lang, take=None, note="", avoid=None, mat=None):
         user += " Do NOT repeat these: " + " | ".join(avoid[-12:])
     if mat == "must":
         user += " Characters swear naturally (Russian mat) like in the reference."
+    return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
+
+
+def joke_ideas_messages(jokes, lang, mat=None, avoid=None):
+    lang_name = LANGS.get(lang, "Russian")
+    sys = ("IDEAS. You are a head writer of a viral comedy channel that acts out jokes as short animated/realistic skits (like viral 'bee and beekeeper' reels). "
+           "From the list of today's best human-written jokes pick the 6 FUNNIEST ones that work as a 15-40 second skit with dialogue. "
+           "Skip anything political, ethnic, about tragedies or that needs reading to be funny. For each: funny casting with contrast "
+           "(animals acting like people, grannies, kids, office workers, objects...), place, and the dialogue lines. KEEP the joke's wording "
+           "and especially the punchline almost exactly (it is proven funny), only trim and make it spoken. The punchline is the last line. "
+           + COMEDY + (" Natural Russian mat is allowed and welcome." if mat == "must" else "")
+           + f" Output language: {lang_name}. Rate 1-10 how hard people will laugh, honestly. "
+           'Return ONLY JSON {"ideas":[{"caption":"short top caption or title","idea":"who, where, what happens - 1 sentence","lines":[{"who":"role","text":"line"}],"score":8,"why":"few words"}]}')
+    user = "Today's jokes:\n" + "\n---\n".join(jokes[:45])
+    if avoid:
+        user += "\nAlready used, pick others: " + " | ".join(avoid[-12:])
     return [{"role": "system", "content": sys}, {"role": "user", "content": user}]

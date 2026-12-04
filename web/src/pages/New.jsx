@@ -31,6 +31,7 @@ export default function NewVideo() {
   const [topic, setTopic] = useState('')
   const [useTrends, setUseTrends] = useState(true)
   const [hits, setHits] = useState(null)
+  const [src, setSrc] = useState('jokes')
   const [trends, setTrends] = useState([])
   const [refs, setRefs] = useState([])
   const [ref, setRef] = useState(null)
@@ -145,7 +146,7 @@ export default function NewVideo() {
   const loadIdeas = async () => {
     setIdeasOpen(true)
     setIdeas(null)
-    try { setIdeas(await post('/ideas', { format: f.format, style: f.style, lang: f.lang, topic, trends: useTrends, hits: hits ?? refs.slice(0, 5).map((r) => r.id) })) } catch (e) { toast(e.message, 'err'); setIdeasOpen(false) }
+    try { setIdeas(await post('/ideas', { source: src, mat: f.mat, format: f.format, style: f.style, lang: f.lang, topic, trends: useTrends, hits: hits ?? refs.slice(0, 5).map((r) => r.id), avoid: (ideas || []).map((i) => i.caption || i.idea) })) } catch (e) { toast(e.message, 'err'); setIdeasOpen(false) }
   }
   const create = async () => {
     if (motion && !f.motion_video) return toast('Загрузи видео с движением', 'err')
@@ -386,11 +387,14 @@ export default function NewVideo() {
       </div>
 
       <Modal open={ideasOpen} onClose={() => setIdeasOpen(false)} title="Идеи для ролика">
-        <div className="ideas-top">
+        <div className="src-seg"><Seg value={src} onChange={(v) => { setSrc(v); setIdeas([]) }} options={[['jokes', 'Анекдоты дня'], ['new', 'Придумать новое']]} /></div>
+        <p className="hint src-hint">{src === 'jokes' ? 'Берём лучшие анекдоты дня — над ними уже смеялись тысячи людей — и превращаем в сценку с диалогом и смешными героями' : 'ИИ придумывает свои шутки по теме, трендам и твоим хитам'}</p>
+        {src === 'jokes' && <Btn kind="primary" wide icon={IconSparkles} onClick={loadIdeas}>{ideas?.length ? 'Ещё анекдоты' : 'Подобрать анекдоты'}</Btn>}
+        {src === 'new' && <div className="ideas-top">
           <input className="input" placeholder="Тема, например: кошки" value={topic} onChange={(e) => setTopic(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && loadIdeas()} />
-          <Btn kind="primary" icon={IconSparkles} onClick={loadIdeas}>{ideas ? 'Ещё' : 'Придумать'}</Btn>
-        </div>
-        {refs.length > 0 && (
+          <Btn kind="primary" icon={IconSparkles} onClick={loadIdeas}>{ideas?.length ? 'Ещё' : 'Придумать'}</Btn>
+        </div>}
+        {src === 'new' && refs.length > 0 && (
           <div className="trend-row">
             <div className="hits-head"><b>По моим хитам</b><span className="hint">Ролики, которые ты дал как образец. Половина идей будет в их подаче</span></div>
             <div className="trend-chips">
@@ -405,7 +409,7 @@ export default function NewVideo() {
             </div>
           </div>
         )}
-        <div className="trend-row">
+        {src === 'new' && <div className="trend-row">
           <Toggle value={useTrends} onChange={setUseTrends} label="Учитывать, что сейчас в ходу" hint="Популярное на Пикабу, свежие мемы, праздники и «в этот день в истории». Политику и трагедии не берём" />
           {useTrends && trends.length > 0 && (
             <div className="trend-chips">
@@ -414,15 +418,17 @@ export default function NewVideo() {
               ))}
             </div>
           )}
-        </div>
+        </div>}
         {ideas === null && <div className="ideas-loading"><div className="skel" /><div className="skel" /><div className="skel" /></div>}
         {ideas && (
           <div className="ideas">
             {ideas.map((i, n) => (
-              <button key={n} className="idea" onClick={() => { setF((x) => ({ ...x, idea: i.idea, format: i.format || x.format, style: i.style || x.style })); setIdeasOpen(false) }}>
+              <button key={n} className="idea" onClick={() => { setF((x) => ({ ...x, idea: ideaText(i), format: i.format || x.format, style: i.style || x.style })); setIdeasOpen(false) }}>
                 <span className={`score ${i.score >= 8 ? 'hot' : ''}`}>{i.score >= 8 && <IconFlame size={13} />}{i.score}</span>
                 <span className="idea-body">
+                  {i.caption && <b className="idea-cap">{i.caption}</b>}
                   <span>{i.idea}</span>
+                  {(i.lines || []).length > 0 && <span className="idea-lines">{i.lines.map((l, k) => <span key={k}><b>{l.who}:</b> {l.text}</span>)}</span>}
                   <span className="hint">{({ meme: 'Мем', dialog: 'Диалог', fact: 'Факт' })[i.format] || ''} · {i.why}</span>
                 </span>
                 <IconArrowRight size={18} className="idea-go" />
@@ -433,6 +439,10 @@ export default function NewVideo() {
       </Modal>
     </div>
   )
+}
+
+function ideaText(i) {
+  return [i.caption ? `${i.caption}.` : '', i.idea, (i.lines || []).length ? 'Диалог: ' + i.lines.map((l) => `${l.who}: ${l.text}`).join(' / ') : ''].filter(Boolean).join(' ')
 }
 
 function UrlRow({ value, onChange, busy, onGo }) {

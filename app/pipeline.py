@@ -347,7 +347,9 @@ async def _write_script(p):
         msgs = prompts.script_messages(p["format"], p["style"], p["lang"], p["idea"] or "", extra + "\n" + angle,
                                        p["opts"].get("rubric"), cast)
         try:
-            sc = _apply_cast(p, _clean_script(await llm.chat(msgs, p["id"], "script"), p["format"]))
+            big = p["opts"].get("remake")
+            sc = _apply_cast(p, _clean_script(await llm.chat(msgs, p["id"], "script", max_tokens=16000 if big else 6000),
+                                              p["format"], scene_cap(p)))
             if loc:
                 sc["setting"] = loc["description"]
             return sc
@@ -449,12 +451,15 @@ async def _pipeline(pid):
 
     # 3. Кадры (+ ИИ-проверка до дорогого оживления)
     frames = {}
+    frame_by_sig = {}
     from . import studio
     loc = studio.location(p["opts"].get("location"))
     loc_file = studio.location_path(loc)
     loc_url = public_url(p, loc_file) if loc_file else None
 
     async def one_frame(s, env):
+        if p["opts"].get("remake"):
+            s = dict(s, emotion="")  # в ремейке эмоцию даёт голос — картинки одинаковых планов переиспользуются
         refs = [char_refs[c] for c in s.get("in_shot", []) if c in char_refs]
         sig_refs = "|".join(r.rsplit("/", 1)[-1] for r in refs)
         if env:
@@ -468,7 +473,22 @@ async def _pipeline(pid):
 
         async def make():
             return await _kie_asset(p, "frame", s["id"], *_image_input(p, pr, refs, "9:16"), ".png", sig)
-        frames[s["id"]] = await _with_qa(p, "frame", s["id"], make, lambda url: prompts.qa_frame_messages(url, s, in_shot))
+        # такой же план уже рисуется для другой сцены — берём ту же картинку, второй раз не платим
+        if sig in frame_by_sig:
+            src = await frame_by_sig[sig]
+            a = db.ensure_asset(p["id"], "frame", s["id"], sig)
+            if a["status"] != "done" or a["path"] != src:
+                db.update_asset(a["id"], status="done", path=src, prompt=sig, task_id="", error="")
+            frames[s["id"]] = src
+        else:
+            fut = asyncio.get_event_loop().create_future()
+            frame_by_sig[sig] = fut
+            try:
+                frames[s["id"]] = await _with_qa(p, "frame", s["id"], make, lambda url: prompts.qa_frame_messages(url, s, in_shot))
+                fut.set_result(frames[s["id"]])
+            except Exception as e:
+                fut.set_exception(e)
+                raise
         _set_progress(pid, "frames", len(frames) / max(1, len(scenes)))
 
     cont = bool(p["opts"].get("continuous")) and fmt != "fact" and len(scenes) > 1
@@ -765,7 +785,11 @@ def nice_title(title, sc=None, idea=""):
     return t[:80]
 
 
-def _clean_script(sc, fmt):
+def scene_cap(p):
+    return 30 if (p.get("opts") or {}).get("remake") else 10
+
+
+def _clean_script(sc, fmt, cap=10):
     """Нормализация сценария. id сцен сохраняются — перестановка и удаление не ломают готовые кадры."""
     import re
     sc = sc if isinstance(sc, dict) else {}
@@ -791,7 +815,7 @@ def _clean_script(sc, fmt):
     nxt = 1
     scenes = []
     seen = set()
-    for s in raw[:10]:
+    for s in raw[:cap]:
         sid = str(s.get("id") or "")
         if not re.fullmatch(r"s\d+", sid) or sid in seen:
             while f"s{nxt}" in used or f"s{nxt}" in seen:
@@ -1059,7 +1083,7 @@ async def translate(pid, lang):
     p = db.project(pid)
     sc = p["script"]
     tr = await llm.chat(prompts.translate_messages(sc, lang), pid, "translate")
-    new_sc = _clean_script(tr if isinstance(tr, dict) else sc, p["format"])
+    new_sc = _clean_script(tr if isinstance(tr, dict) else sc, p["format"], scene_cap(p))
     # визуальные поля и id — строго из оригинала
     by_id = {s["id"]: s for s in sc.get("scenes", [])}
     for s in new_sc["scenes"]:

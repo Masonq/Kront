@@ -170,7 +170,7 @@ async def _diag_run(st):
 
 
 # ---------- тренды ----------
-_POLITICS = re.compile(r"(путин|президент|госдум|выбор|войн|сво\b|украин|санкц|капитализм|политик|трамп|байден|депутат|митинг|теракт|погиб|убий|суд\b|арест)", re.I)
+_POLITICS = re.compile(r"(путин|президент|госдум|выбор|войн|сво\b|украин|санкц|капитализм|политик|трамп|байден|депутат|митинг|теракт|погиб|убий|суд\b|арест|чубайс|набиуллин|коррупц|кремл|правительств|министр|зеленск|евре|чеченц|негр|гей)", re.I)
 
 
 async def fetch_trends():
@@ -208,7 +208,37 @@ async def fetch_trends():
             pass
     if items:
         db.set_setting("trends", json.dumps({"ts": time.time(), "items": items}, ensure_ascii=False))
+    await fetch_jokes()
     return items
+
+
+async def fetch_jokes():
+    """Лучшие анекдоты дня (anekdot.ru) — проверенный людьми юмор для сценок."""
+    jokes = []
+    async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 Kadro"}) as c:
+        for feed in ("export_j.xml", "export_top.xml", "export_bestday.xml"):
+            try:
+                r = await c.get(f"https://www.anekdot.ru/rss/{feed}")
+                for d in re.findall(r"<item>.*?<description>(.*?)</description>", r.text, re.S):
+                    d = html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", d))
+                    d = re.sub(r"<br\s*/?>", "\n", d)
+                    d = re.sub(r"<[^>]+>", "", d).strip()
+                    if 40 <= len(d) <= 700 and not _POLITICS.search(d) and d not in jokes:
+                        jokes.append(d)
+            except Exception:
+                pass
+    # диалоги (с репликами через тире) — вперёд, их проще всего сыграть
+    jokes.sort(key=lambda j: -(j.count("\n-") + j.count("\n—") + j.startswith(("-", "—"))))
+    if jokes:
+        db.set_setting("jokes", json.dumps({"ts": time.time(), "items": jokes[:60]}, ensure_ascii=False))
+    return jokes
+
+
+def jokes_list():
+    try:
+        return json.loads(db.get_setting("jokes") or "{}").get("items") or []
+    except Exception:
+        return []
 
 
 def trends_list():
