@@ -308,28 +308,35 @@ async def analyze_reference(path):
     d = MEDIA_DIR / "refs"
     d.mkdir(exist_ok=True)
     dur = render.duration(path) or 10
+    stamp = int(time.time() * 1000)
+    n = 9
+    times = [round(dur * (0.04 + 0.92 * j / (n - 1)), 2) for j in range(n)]
     shots = []
-    for j in range(6):
-        sp = d / f"f_{int(time.time())}_{j}.jpg"
-        render.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{dur * (0.08 + 0.17 * j):.2f}", "-i", str(path),
+    for j, t in enumerate(times):
+        sp = d / f"f_{stamp}_{j}.jpg"
+        render.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{min(t, max(0, dur - 0.1)):.2f}", "-i", str(path),
                     "-frames:v", "1", "-vf", "scale=300:-2", str(sp)])
         shots.append(sp)
-    sheet = d / f"sheet_{int(time.time())}.jpg"
+    sheet = d / f"sheet_{stamp}.jpg"
     render.run(["ffmpeg", "-y", "-v", "error", *sum([["-i", str(x)] for x in shots], []), "-filter_complex",
-                "[0][1][2]hstack=3[a];[3][4][5]hstack=3[b];[a][b]vstack", str(sheet)])
+                "[0][1][2]hstack=3[a];[3][4][5]hstack=3[b];[6][7][8]hstack=3[c];[a][b][c]vstack=3", str(sheet)])
     for x in shots:
         x.unlink(missing_ok=True)
+    cuts = await asyncio.to_thread(_count_cuts, path)
     transcript = ""
     m = render._whisper_model()
     if m and render.has_audio(path):
         try:
-            segs, _ = await asyncio.to_thread(lambda: m.transcribe(str(path), vad_filter=True))
-            transcript = " ".join(s.text.strip() for s in segs)[:1500]
+            segs, _ = await asyncio.to_thread(lambda: list(m.transcribe(str(path), vad_filter=True)[0]))
+            transcript = " ".join(f"[{s.start:.1f}-{s.end:.1f}s] {s.text.strip()}" for s in segs)[:1800]
         except Exception:
             transcript = ""
-    res = await llm.chat(prompts.reference_messages(media_url(sheet), transcript), None, "reference", json_mode=True)
+    facts = {"duration": round(dur, 1), "cuts": cuts, "frame_times": times}
+    res = await llm.chat(prompts.reference_messages(media_url(sheet), transcript, facts), None, "reference", json_mode=True)
     res["transcript"] = transcript
     res["sheet"] = media_rel(sheet)
+    res["duration"] = round(dur, 1)
+    res["shots"] = int(res.get("shots") or cuts + 1)
     if res.get("format") not in ("meme", "dialog", "fact"):
         res["format"] = "dialog"
     if res.get("style") not in ("photo", "pixar", "cartoon2d"):
@@ -337,6 +344,17 @@ async def analyze_reference(path):
     rid = db.ex("INSERT INTO refs(created,path,analysis) VALUES(?,?,?)", (time.time(), str(path), json.dumps(res, ensure_ascii=False)))
     res["id"] = rid
     return res
+
+
+def _count_cuts(path):
+    """Сколько монтажных склеек в ролике (смена плана)."""
+    import subprocess
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "info", "-i", str(path), "-vf", "scale=320:-2,select='gt(scene,0.32)',showinfo",
+                            "-an", "-f", "null", "-"], capture_output=True, text=True, timeout=120)
+        return r.stderr.count("pts_time:")
+    except Exception:
+        return 0
 
 
 # ---------- фоновые задачи ----------

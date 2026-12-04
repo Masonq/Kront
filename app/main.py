@@ -159,7 +159,20 @@ def _ref_rule(a, take=None, note=""):
     take = set(take or ["format", "humor", "caption"])
     parts = []
     if "format" in take:
-        parts.append("Follow the reference FORMAT: " + (a.get("rule") or ""))
+        parts.append("Follow the reference PRESENTATION: " + (a.get("rule") or ""))
+        dur = float(a.get("duration") or 0)
+        if dur:
+            n = max(1, int(-(-dur // 8)))
+            beats = "; ".join(f"{x.get('t')}s: {x.get('what')}" for x in (a.get("beats") or []) if isinstance(x, dict))
+            parts.append(
+                f"STRUCTURE (overrides the default scene count of the format): total length must be about {dur:.0f} seconds. "
+                f"The reference has {a.get('shots') or 1} camera shot(s); camera: {a.get('camera') or 'same as reference'}. "
+                + (f"Make {n} consecutive scenes filmed from EXACTLY the same camera angle and framing, each continuing the action of the "
+                   "previous one, so together they look like one continuous shot. " if int(a.get('shots') or 1) <= 1 and n > 1 else
+                   f"Use about {max(n, int(a.get('shots') or 1))} scenes. ")
+                + "Each scene has a 'seconds' field (4, 6 or 8) and the sum of seconds must be close to the total length. "
+                + (f"Keep the same beat timing, new content: {beats}. " if beats else "")
+                + f"Delivery: speech={a.get('speech') or 'none'}; audio: {a.get('audio') or 'as in reference'}.")
     if "humor" in take:
         parts.append("Use the same humor mechanics (why it works: " + (a.get("why_works") or "") + ").")
     else:
@@ -207,6 +220,8 @@ async def create(body: dict):
             import json as _j
             a = _j.loads(r["analysis"])
             opts["ref_rule"] = _ref_rule(a, body.get("ref_take"), body.get("ref_note"))
+            if "format" in set(body.get("ref_take") or ["format"]) and int(a.get("shots") or 1) <= 1 and float(a.get("duration") or 0) > 8.5:
+                opts["continuous"] = True
             opts["ref_id"] = int(body["ref_id"])
             if a.get("subtitles") in ("word", "phrase", "none"):
                 opts["sub_mode"] = a["subtitles"]

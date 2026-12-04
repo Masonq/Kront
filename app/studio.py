@@ -138,9 +138,10 @@ def scene_clip_kind(p, s, idx=None):
 def scene_prices(p):
     pr = prices(p)
     out = {}
-    for s in p["script"].get("scenes", []):
+    cont = bool(p["opts"].get("continuous")) and p["format"] != "fact"
+    for i, s in enumerate(p["script"].get("scenes", [])):
         k = scene_clip_kind(p, s)
-        out[s["id"]] = {"frame": round(pr["image"] * USD, 2),
+        out[s["id"]] = {"frame": 0 if cont and i > 0 else round(pr["image"] * USD, 2),
                         "clip": round((0 if k == "kb" else pr.get(k, pr["clip"])) * USD, 2), "kind": k}
     out["_char"] = round(pr["image"] * USD, 2)
     return out
@@ -184,7 +185,7 @@ def estimate_changes(p, new_sc, new_opts=None):
         act = not o or (o.get("action") or "") != (s.get("action") or "")
         kind = scene_clip_kind(np_, s)
         parts = []
-        if vis:
+        if vis and not (p["opts"].get("continuous") and i > 1):
             cr += pr["image"]
             parts.append("кадр")
         if line and (s.get("line") or "").strip() and (p["format"] == "fact" or kind == "talk"):

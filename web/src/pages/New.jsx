@@ -181,6 +181,14 @@ export default function NewVideo() {
             <div className="ref-body">
               <b>{ref.summary}</b>
               {ref.why_works && <span className="hint">Почему заходит: {ref.why_works}</span>}
+              {ref.duration > 0 && (
+                <span className="series-meta">
+                  <span className="chip-mini">≈ {Math.round(ref.duration)} с</span>
+                  <span className="chip-mini">{ref.shots > 1 ? `${ref.shots} плана` : 'один план'}</span>
+                  <span className="chip-mini">{({ none: 'без речи', dialog: 'диалог', narration: 'рассказчик', voiceover: 'голос за кадром' })[ref.speech] || 'без речи'}</span>
+                </span>
+              )}
+              {ref.structure_ru && <span className="hint">Подача: {ref.structure_ru}</span>}
               <span className="hint">{({ meme: 'Мем-сцена', dialog: 'Мультик-диалог', fact: 'Факт' })[ref.format]} · {({ photo: 'Фотореализм', pixar: '3D-мульт', cartoon2d: '2D-мульт' })[ref.style]}</span>
               <Btn kind="primary" icon={IconSparkles} onClick={() => useRef_(ref)}>Взять за образец</Btn>
             </div>

@@ -15,6 +15,7 @@ SCRIPT_SCHEMA = """Return ONLY JSON:
     "shot":"what we see, in English, concrete composition",
     "action":"what moves/happens during the shot, in English",
     "camera":"camera framing/motion in English",
+    "seconds":"optional: 4, 6 or 8 — clip length (omit to choose automatically)",
     "speaker":"character id who speaks ('' if nobody, 'narrator' for voice-over)",
     "line":"exact spoken words in the target language ('' if silent)",
     "emotion":"how the line is delivered, English",
@@ -153,7 +154,10 @@ def video_prompt(fmt, style, script, scene, lang):
 def scene_seconds(fmt, scene, model):
     """Длительность клипа для модели (Veo: 4/6/8)."""
     words = len((scene.get("line") or "").split())
-    if fmt == "meme":
+    want = scene.get("seconds") or 0
+    if want and fmt != "fact":
+        need = max(float(want), words / 2.7 + 1.0 if words else 0)
+    elif fmt == "meme":
         need = 8
     elif fmt == "fact":
         need = words / 2.6 + 0.8 if words else 4
@@ -220,13 +224,25 @@ def critic_messages(variants, lang):
     return [{"role": "system", "content": sys}, {"role": "user", "content": json.dumps(brief, ensure_ascii=False)}]
 
 
-def reference_messages(sheet_url, transcript):
-    sys = ("You analyze a viral short video to reproduce its FORMAT (not copy its content). You see 6 frames in a grid and a transcript. "
-           "Return ONLY JSON: {\"format\":\"meme|dialog|fact\",\"style\":\"photo|pixar|cartoon2d\","
+def reference_messages(sheet_url, transcript, facts=None):
+    facts = facts or {}
+    sys = ("You analyze a viral short video to reproduce its PRESENTATION exactly (camera, timing, structure, delivery) but NOT its content. "
+           f"You see 9 frames in a 3x3 grid (left to right, top to bottom) taken at seconds {facts.get('frame_times')}. "
+           f"Video duration: {facts.get('duration')} s. Detected hard cuts (camera changes): {facts.get('cuts')}. "
+           "Transcript has timestamps. Return ONLY JSON: {\"format\":\"meme|dialog|fact\",\"style\":\"photo|pixar|cartoon2d\","
            "\"summary\":\"what happens, 1-2 sentences in Russian\",\"why_works\":\"why it is funny/engaging, in Russian\","
-           "\"top_text_pattern\":\"pattern of the top caption or ''\",\"subtitles\":\"word|phrase|none\","
-           "\"rule\":\"precise English instruction for a writer to make a NEW video in exactly this format and humor mechanics, "
-           "with a different joke and different characters\",\"idea\":\"one fresh idea in Russian in this format\"}")
+           "\"top_text_pattern\":\"pattern of the on-screen caption, e.g. 'Мужик, который <...>, приходит домой' or ''\","
+           "\"subtitles\":\"word|phrase|none\",\"shots\":<number of distinct camera shots>,"
+           "\"camera\":\"precise English description of framing and camera: angle, distance, movement, e.g. 'static eye-level shot over the "
+           "shoulder of a woman standing with her back to camera, man faces camera in a hallway'\","
+           "\"speech\":\"none|dialog|narration|voiceover\",\"audio\":\"English: music/trending sound/ambient/what is heard\","
+           "\"beats\":[{\"t\":\"0-3\",\"what\":\"English: what happens in this time range\"}],"
+           "\"structure_ru\":\"short Russian description of the presentation: план, длительность, что происходит по секундам\","
+           "\"rule\":\"precise English instruction for a writer to make a NEW video with EXACTLY this presentation: same duration, "
+           "same number of shots and camera framing, same beat structure and pacing, same delivery (speech or silence, caption), "
+           "but a different subject, situation and characters\","
+           "\"idea\":\"one fresh idea in Russian that keeps EXACTLY the same presentation and length (same camera, same beats, same caption "
+           "pattern); only the subject is new. Describe it briefly beat by beat\"}")
     user = [{"type": "text", "text": "Transcript: " + (transcript or "(no speech)")},
             {"type": "image_url", "image_url": {"url": sheet_url}}]
     return [{"role": "system", "content": sys}, {"role": "user", "content": user}]

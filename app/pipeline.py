@@ -444,7 +444,11 @@ async def _pipeline(pid):
         frames[s["id"]] = await _with_qa(p, "frame", s["id"], make, lambda url: prompts.qa_frame_messages(url, s, in_shot))
         _set_progress(pid, "frames", len(frames) / max(1, len(scenes)))
 
-    if scenes and loc_url:
+    cont = bool(p["opts"].get("continuous")) and fmt != "fact" and len(scenes) > 1
+    if scenes and cont:
+        # один непрерывный план: рисуем только первый кадр, следующие сцены начинаются с последнего кадра предыдущей
+        await one_frame(scenes[0], loc_url)
+    elif scenes and loc_url:
         await asyncio.gather(*[one_frame(s, loc_url) for s in scenes])
     elif scenes:
         await one_frame(scenes[0], None)
@@ -533,7 +537,13 @@ async def _pipeline(pid):
         _set_progress(pid, "animate", len(clips) / max(1, len(scenes)))
 
     music_task = asyncio.create_task(_music(p, sc))
-    await asyncio.gather(*[one_clip(s) for s in scenes])
+    if cont:
+        for i, s in enumerate(scenes):
+            if i > 0:
+                frames[s["id"]] = await asyncio.to_thread(_cont_frame, p, s, clips[scenes[i - 1]["id"]])
+            await one_clip(s)
+    else:
+        await asyncio.gather(*[one_clip(s) for s in scenes])
     music = await music_task
     sfx_files = {}
     if fx_on(p):
@@ -602,6 +612,19 @@ def _kb_clip(p, s, frame, voice, idx):
         meta["veo_path"], meta["veo_sig"] = a["path"], a["prompt"]
     meta.update({"kb": 1, "duration": secs})
     db.update_asset(a["id"], status="done", path=str(dst), prompt="kb:" + dst.name, task_id="", error="", meta=meta)
+    return str(dst)
+
+
+def _cont_frame(p, s, prev_clip):
+    """Стартовый кадр сцены = последний кадр предыдущего клипа (бесплатно, без генерации)."""
+    dst = pdir(p) / f"cont_{s['id']}_{Path(prev_clip).stem[-12:]}.png"
+    if not dst.exists():
+        for old in pdir(p).glob(f"cont_{s['id']}_*.png"):
+            old.unlink(missing_ok=True)
+        dur = render.duration(prev_clip) or 4
+        render.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0, dur - 0.08):.2f}", "-i", str(prev_clip), "-frames:v", "1", str(dst)])
+    a = db.ensure_asset(p["id"], "frame", s["id"])
+    db.update_asset(a["id"], status="done", path=str(dst), prompt="cont:" + dst.name, task_id="", error="")
     return str(dst)
 
 
@@ -756,6 +779,7 @@ def _clean_script(sc, fmt):
             "id": sid, "in_shot": in_shot, "shot": str(s.get("shot") or ""), "action": str(s.get("action") or ""),
             "camera": str(s.get("camera") or ""), "speaker": sp if (sp in ids or sp == "narrator") else "",
             "line": str(s.get("line") or ""), "emotion": str(s.get("emotion") or ""),
+            "seconds": int(s["seconds"]) if str(s.get("seconds") or "").isdigit() and 2 <= int(s["seconds"]) <= 10 else 0,
             "punch": bool(s.get("punch")), "sfx": str(s.get("sfx") or "") if str(s.get("sfx") or "") in prompts.SFX else "",
         })
     if fmt == "fact":
