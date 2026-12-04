@@ -761,3 +761,8 @@ img.sheet { width: 400% !important; height: auto !important; max-width: none; ob
 .proj-meta .meta-ico { display: inline-flex; align-items: center; gap: 5px; }
 .series-actions { align-items: center; justify-content: space-between; gap: 12px; } .series-actions .toggle-row { padding: 0; border: 0; gap: 12px; }
 .series-actions { flex-wrap: nowrap; } .series-actions .toggle-row { flex: 0 1 auto; width: auto; } .series-actions .toggle-row b, .series-actions .toggle-row span { white-space: nowrap; }
+.url-row { display: flex; align-items: center; gap: 8px; background: var(--s2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 4px 4px 4px 12px; margin-bottom: 12px; }
+.url-row .url-ico { color: var(--muted); display: grid; place-items: center; flex: none; }
+.url-row .input { border: 0; background: transparent; padding-left: 2px; padding-right: 2px; min-width: 0; flex: 1; height: 40px; }
+.url-row .input:focus { outline: none; box-shadow: none; }
+.url-row .btn { flex: none; }

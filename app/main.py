@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import autopilot, db, extras, kie, llm, pipeline, prompts, publish, render, studio
+from . import autopilot, db, extras, fetch, kie, llm, pipeline, prompts, publish, render, studio
 from .config import (MOTION_MODELS, FORMATS, IMAGE_MODELS, KIE_LLM_MODELS, RUBRICS, VOICE_INFO, LANGS, MEDIA_DIR, SECRET_KEYS, STYLES, VIDEO_MODELS, VOICES, WEB_DIST)
 
 
@@ -374,6 +374,15 @@ async def ref_upload(file: UploadFile):
     return await extras.analyze_reference(raw)
 
 
+@app.post("/api/refs/url")
+async def ref_url(body: dict):
+    try:
+        raw, _ = await fetch.download(body.get("url"), "refs")
+    except fetch.FetchError as e:
+        raise HTTPException(400, str(e))
+    return await extras.analyze_reference(raw)
+
+
 @app.get("/api/refs")
 async def refs_list():
     import json as _j
@@ -573,6 +582,20 @@ async def motion_upload(file: UploadFile):
     d.mkdir(exist_ok=True)
     raw = d / f"raw_{int(time.time())}{Path(file.filename or 'v.mp4').suffix or '.mp4'}"
     raw.write_bytes(data)
+    return await _motion_prepare(raw)
+
+
+@app.post("/api/motion/url")
+async def motion_url(body: dict):
+    try:
+        raw, _ = await fetch.download(body.get("url"), "motion")
+    except fetch.FetchError as e:
+        raise HTTPException(400, str(e))
+    return await _motion_prepare(raw)
+
+
+async def _motion_prepare(raw: Path):
+    d = MEDIA_DIR / "motion"
     dur = render.duration(raw)
     if dur < 3:
         raw.unlink(missing_ok=True)

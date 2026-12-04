@@ -154,6 +154,12 @@ export default function Settings({ onLogout }) {
         </Field>
       </Card>
 
+      <Card title="Скачивание по ссылке" sub="Reels, TikTok и Shorts для «По образцу» и «Повтори движение»">
+        <Field label="Cookies Instagram" hint="Нужны, если Instagram просит вход. В браузере на компьютере войди в Instagram, расширением «Get cookies.txt LOCALLY» выгрузи cookies для instagram.com и вставь сюда весь текст. Лучше с запасного аккаунта">
+          <textarea className="input small" rows={3} value={s.ig_cookies || ''} onChange={(e) => set('ig_cookies')(e.target.value.replace(/^•+/, ''))} placeholder="# Netscape HTTP Cookie File …" />
+        </Field>
+      </Card>
+
       <Card title="Доступ">
         <Field label="Адрес панели" hint="Нужен, чтобы Kie и Instagram могли забрать картинки и ролики">
           <input className="input mono" value={s.public_url} onChange={(e) => set('public_url')(e.target.value)} placeholder="https://…" />

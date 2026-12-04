@@ -3,6 +3,12 @@
 APP=/opt/kadro
 DATA=/opt/kadro-data
 cd "$APP" || exit 0
+# yt-dlp часто обновляет поддержку Instagram — освежаем раз в сутки
+if [ ! -f "$DATA/.ytdlp_day" ] || [ "$(cat "$DATA/.ytdlp_day")" != "$(date +%F)" ]; then
+  OLDV=$("$APP/.venv/bin/pip" show yt-dlp 2>/dev/null | grep -i '^version')
+  "$APP/.venv/bin/pip" install -q -U yt-dlp && date +%F > "$DATA/.ytdlp_day"
+  [ -n "$OLDV" ] && [ "$OLDV" != "$("$APP/.venv/bin/pip" show yt-dlp 2>/dev/null | grep -i '^version')" ] && systemctl restart kadro
+fi
 git fetch -q origin kadro 2>/dev/null || exit 0
 LOCAL=$(git rev-parse HEAD)
 REMOTE=$(git rev-parse origin/kadro)

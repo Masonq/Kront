@@ -142,6 +142,7 @@ DEFAULT_SETTINGS = {
     "autopilot_trends": "1",
     "fx_default": "on",
     "fact_mode": "kenburns",
+    "ig_cookies": "",
     "motion_model": "kling-2.6/motion-control",
     "autopilot_series": "1",
     "mock": "0",
@@ -179,5 +180,5 @@ DEFAULT_SETTINGS = {
 
 SECRET_KEYS = {
     "password", "kie_key", "openrouter_key", "tg_bot_token", "yt_client_secret", "yt_refresh_token",
-    "ig_access_token", "tt_client_secret", "tt_refresh_token",
+    "ig_access_token", "tt_client_secret", "tt_refresh_token", "ig_cookies",
 }
