@@ -804,6 +804,22 @@ def _clean_script(sc, fmt):
     }
 
 
+def _stray_speech(p, sid, clip):
+    """Есть ли в немой сцене чужая речь. Результат запоминается по файлу клипа."""
+    a = db.asset(p["id"], "clip", sid)
+    if not a or a["meta"].get("kb"):
+        return False
+    meta = a["meta"]
+    name = Path(clip).name
+    if meta.get("speech_file") != name:
+        meta["speech_words"] = render.speech_words(clip)
+        meta["speech_file"] = name
+        db.update_asset(a["id"], meta=meta)
+        if meta["speech_words"] >= 2:
+            db.log(p["id"], f"Сцена {sid}: ИИ-видео добавило лишнюю речь — убрал звук этой сцены, музыка и эффекты остались", "warn")
+    return meta.get("speech_words", 0) >= 2
+
+
 def _render(p, sc, clips, voices, music=None, sfx_files=None):
     d = pdir(p)
     work = d / "render"
@@ -818,9 +834,15 @@ def _render(p, sc, clips, voices, music=None, sfx_files=None):
     sfx_files = sfx_files or {}
     sfx_track = []
     t = 0.0
+    vmode = voice_mode(p)
     for i, s in enumerate(sc["scenes"]):
         clip = clips[s["id"]]
         cd = render.duration(clip)
+        # сцена должна быть без голоса, а ИИ-видео придумало речь (часто на английском) — убираем звук клипа
+        silent = fmt in ("fact", "motion") or not (s.get("line") or "").strip() or (fmt == "dialog" and vmode == "fixed" and s["id"] not in voices)
+        mute = False
+        if silent and fmt != "motion" and _stray_speech(p, s["id"], clip):
+            mute = True
         part = work / f"p{i:02d}.mp4"
         line = (s.get("line") or "").strip()
         spk = chars.index(s["speaker"]) if s.get("speaker") in chars else 0
@@ -834,7 +856,7 @@ def _render(p, sc, clips, voices, music=None, sfx_files=None):
             else:
                 span, L = None, min(cd, 4.0)
             st = min(cut_a, max(0.0, cd - 1.0))
-            L = render.normalize(clip, part, st, min(cd, st + L), target=L, zoom="push" if fx and s.get("punch") else None)
+            L = render.normalize(clip, part, st, min(cd, st + L), target=L, zoom="push" if fx and s.get("punch") else None, mute=mute)
             nar_parts.append((nar, L))
             if nar and line:
                 for w, a, b in render.word_times(line, nar, span, p["lang"]):
@@ -855,7 +877,7 @@ def _render(p, sc, clips, voices, music=None, sfx_files=None):
                 zoom = "push"
             elif fx and fmt == "dialog" and i % 2 == 1:
                 zoom = "tight"
-            L = render.normalize(clip, part, st, en, zoom=zoom)
+            L = render.normalize(clip, part, st, en, zoom=zoom, mute=mute)
             if line and span:
                 for w, a, b in render.word_times(line, clip, span, p["lang"]):
                     if t + b - st > t and a - st < L:

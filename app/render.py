@@ -101,6 +101,22 @@ def audio16k(path):
     return np.frombuffer(p.stdout, dtype=np.int16).astype("float32") / 32768.0
 
 
+def speech_words(path):
+    """Сколько слов речи слышно в клипе (0 — речи нет). Для поиска «лишней» озвучки, которую придумало ИИ-видео."""
+    m = _whisper_model()
+    if not m or not has_audio(path):
+        return 0
+    try:
+        segs, _ = m.transcribe(audio16k(path), vad_filter=True, condition_on_previous_text=False)
+        n = 0
+        for s in segs:
+            if s.no_speech_prob < 0.6 and s.avg_logprob > -1.2:
+                n += len(s.text.split())
+        return n
+    except Exception:
+        return 0
+
+
 def _whisper_model():
     global _whisper
     if _whisper is None:

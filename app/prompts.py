@@ -143,9 +143,11 @@ def video_prompt(fmt, style, script, scene, lang):
               "Only this character speaks, other characters stay silent and react with facial expressions. "
               "Audio: this single line of dialogue plus subtle ambient room sound. No music. ")
     elif fmt == "meme" and line and sp in chars:
-        p += f"The {chars[sp]['name']} says in {lang_name} \"{line}\" (no subtitles). Audio: {script.get('audio','natural ambient sound')}. "
+        p += (f"The {chars[sp]['name']} says in {lang_name} \"{line}\" (no subtitles), spoken only in {lang_name}, nobody else speaks, "
+              f"no English. Audio: {script.get('audio','natural ambient sound')}. ")
     else:
-        p += f"Nobody speaks. Audio: {script.get('audio') or 'natural ambient sound'}, no voice, no narration. "
+        p += (f"SILENT SCENE: nobody speaks, no dialogue, no talking, no voices, no mumbling, no singing, no narration in any language. "
+              f"Audio: only {script.get('audio') or 'natural ambient sound'} and sound effects. ")
     p += ("Keep characters identical to the start frame. Smooth natural motion. "
           "IMPORTANT: do not render any subtitles, captions, letters or words on screen — the image must contain no text at all.")
     return p
