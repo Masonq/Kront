@@ -347,16 +347,23 @@ def ref_rule(a, take=None, note=""):
 
 
 
-def ref_ideas_messages(a, lang, take=None, note="", avoid=None):
+def ref_ideas_messages(a, lang, take=None, note="", avoid=None, mat=None):
     lang_name = LANGS.get(lang, "Russian")
+    tr = a.get("transcript") or ""
+    talky = (a.get("speech") or "none") != "none" or a.get("format") == "dialog" or (tr and "unavailable" not in tr and len(tr) > 40)
     sys = ("IDEAS. You are the funniest writer of a viral meme channel. The user loved a viral video and wants NEW videos in exactly "
            "the same presentation. Reference: " + json.dumps({k: a.get(k) for k in ("summary", "why_works", "structure_ru", "camera", "beats",
                                                                                     "top_text_pattern", "speech", "duration")}, ensure_ascii=False)
            + f". Generate 6 DIFFERENT, genuinely funny ideas in {lang_name} that keep the same presentation, length and humor mechanics, "
            "but with a new subject, situation and punchline. Mix: everyday relatable, absurd, work/family, animals acting like people. "
            "Each idea: a catchy caption in the reference caption pattern + 1-2 sentences what happens and the punchline. "
-           "Rate how funny/viral each one is 1-10 HONESTLY. No politics, no tragedies, no real celebrities. "
-           'Return ONLY JSON {"ideas":[{"caption":"top caption","idea":"what happens, 1-2 sentences","score":8,"why":"why it is funny, few words"}]}')
+           + ("THE REFERENCE IS A DIALOGUE — the humor is in what characters SAY. Every idea MUST contain the actual dialogue: "
+              "3-8 short lines in the same rhythm, tone and type of jokes as the reference lines (rude/street if the reference is rude), "
+              "with a strong punchline line at the end. Reference speech for style only (never copy lines): " + (a.get("transcript") or "")[:900] + ". "
+              if talky else "")
+           + "Rate how funny/viral each one is 1-10 HONESTLY. No politics, no tragedies, no real celebrities. "
+           'Return ONLY JSON {"ideas":[{"caption":"top caption","idea":"what happens, 1-2 sentences","lines":[{"who":"name","text":"line"}],'
+           '"score":8,"why":"why it is funny, few words"}]} (lines = [] only if the reference has no speech)')
     user = "Make the ideas."
     if take and "situation" in take:
         user += " Keep the same kind of situation, but retell it with new twists."
@@ -364,4 +371,6 @@ def ref_ideas_messages(a, lang, take=None, note="", avoid=None):
         user += " User wish (must follow): " + note.strip()[:300]
     if avoid:
         user += " Do NOT repeat these: " + " | ".join(avoid[-12:])
+    if mat == "must":
+        user += " Characters swear naturally (Russian mat) like in the reference."
     return [{"role": "system", "content": sys}, {"role": "user", "content": user}]

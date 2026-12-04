@@ -321,7 +321,7 @@ def learned_weights():
 
 
 # ---------- образец ----------
-async def analyze_reference(path):
+async def analyze_reference(path, replace_id=None):
     d = MEDIA_DIR / "refs"
     d.mkdir(exist_ok=True)
     dur = render.duration(path) or 10
@@ -359,12 +359,17 @@ async def analyze_reference(path):
     res["transcript"] = transcript
     res["sheet"] = media_rel(sheet)
     res["duration"] = round(dur, 1)
+    res["v"] = 3
     res["shots"] = int(res.get("shots") or cuts + 1)
     if res.get("format") not in ("meme", "dialog", "fact"):
         res["format"] = "dialog"
     if res.get("style") not in ("photo", "pixar", "cartoon2d"):
         res["style"] = "pixar"
-    rid = db.ex("INSERT INTO refs(created,path,analysis) VALUES(?,?,?)", (time.time(), str(path), json.dumps(res, ensure_ascii=False)))
+    if replace_id:
+        db.ex("UPDATE refs SET analysis=? WHERE id=?", (json.dumps(res, ensure_ascii=False), replace_id))
+        rid = replace_id
+    else:
+        rid = db.ex("INSERT INTO refs(created,path,analysis) VALUES(?,?,?)", (time.time(), str(path), json.dumps(res, ensure_ascii=False)))
     res["id"] = rid
     return res
 

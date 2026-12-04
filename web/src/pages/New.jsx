@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus, IconVideo, IconX, IconTrendingUp, IconUpload, IconWalk, IconMapPin, IconPhotoScan, IconMovie, IconLink, IconDownload } from '@tabler/icons-react'
+import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus, IconVideo, IconX, IconTrendingUp, IconUpload, IconWalk, IconMapPin, IconPhotoScan, IconMovie, IconLink, IconDownload, IconAlertTriangle, IconRefresh } from '@tabler/icons-react'
 import { api, get, post, usd, waitJob } from '../api.js'
 import { Ava, Btn, Card, Chips, Field, Modal, Seg, Toggle, useToast } from '../ui.jsx'
 
@@ -181,7 +181,10 @@ export default function NewVideo() {
             <Field label="Что сделать по-своему" hint="Необязательно. Например: вместо «Поля чудес» — «Битва экстрасенсов», герой — кот">
               <textarea className="input" rows={2} value={f.ref_note || ''} onChange={(e) => setF((x) => ({ ...x, ref_note: e.target.value }))} placeholder="Своя ситуация, герои, место, концовка…" />
             </Field>
-            <RefIdeas key={f.ref_id} refId={f.ref_id} lang={f.lang} take={f.ref_take} note={f.ref_note} value={f.idea} onPick={(t) => set('idea')(t)} />
+            {refs.find((r) => r.id === f.ref_id) && refs.find((r) => r.id === f.ref_id).v !== 3 && (
+              <OldRef r={refs.find((r) => r.id === f.ref_id)} onDone={(nr) => setRefs((x) => x.map((i) => (i.id === nr.id ? nr : i)))} />
+            )}
+            <RefIdeas key={`${f.ref_id}_${refs.find((r) => r.id === f.ref_id)?.v || 0}`} refId={f.ref_id} lang={f.lang} take={f.ref_take} note={f.ref_note} mat={f.mat} value={f.idea} onPick={(t) => set('idea')(t)} />
           </div>
         )}
         {ref && (
@@ -198,6 +201,8 @@ export default function NewVideo() {
                 </span>
               )}
               {ref.structure_ru && <span className="hint">Подача: {ref.structure_ru}</span>}
+              {ref.transcript && !ref.transcript.includes('unavailable') && <span className="hint">Что говорят: {ref.transcript.replace(/\[[^\]]*\]\s*/g, '').slice(0, 160)}…</span>}
+              {ref.v !== 3 && <OldRef r={ref} onDone={(nr) => { setRef(nr); setRefs((x) => x.map((i) => (i.id === nr.id ? nr : i))) }} />}
               <span className="hint">{({ meme: 'Мем-сцена', dialog: 'Мультик-диалог', fact: 'Факт' })[ref.format]} · {({ photo: 'Фотореализм', pixar: '3D-мульт', cartoon2d: '2D-мульт' })[ref.style]}</span>
               <Btn kind="primary" icon={IconSparkles} onClick={() => useRef_(ref)}>Взять за образец</Btn>
               <div className="row-gap">
@@ -445,20 +450,37 @@ function UrlRow({ value, onChange, busy, onGo }) {
   )
 }
 
-function RefIdeas({ refId, lang, take, note, value, onPick }) {
+function OldRef({ r, onDone }) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    setBusy(true)
+    try { const nr = await waitJob(post(`/refs/${r.id}/reanalyze`)); onDone(nr); toast('Разобрал заново — теперь с речью') } catch (e) { toast(e.message, 'err') }
+    setBusy(false)
+  }
+  return (
+    <div className="qa-note old-ref">
+      <IconAlertTriangle size={14} />
+      <span>Этот образец разобран старой версией — речь и диалог могли не распознаться, поэтому идеи выходят без реплик.</span>
+      <Btn small kind="primary" icon={IconRefresh} busy={busy} onClick={go}>{busy ? 'Разбираю…' : 'Разобрать заново'}</Btn>
+    </div>
+  )
+}
+
+function RefIdeas({ refId, lang, take, note, mat, value, onPick }) {
   const toast = useToast()
   const [items, setItems] = useState(null)
   const [busy, setBusy] = useState(false)
   const load = async (more) => {
     setBusy(true)
     try {
-      const r = await post(`/refs/${refId}/ideas`, { lang, take, note, avoid: more ? (items || []).map((i) => i.caption || i.idea) : [] })
+      const r = await post(`/refs/${refId}/ideas`, { lang, take, note, mat, avoid: more ? (items || []).map((i) => i.caption || i.idea) : [] })
       setItems((x) => (more ? [...(x || []), ...r] : r))
     } catch (e) { toast(e.message, 'err') }
     setBusy(false)
   }
   useEffect(() => { load(false) }, [refId])
-  const text = (i) => (i.caption ? `${i.caption}. ${i.idea}` : i.idea)
+  const text = (i) => [i.caption ? `${i.caption}.` : '', i.idea, (i.lines || []).length ? 'Диалог: ' + i.lines.map((l) => `${l.who}: ${l.text}`).join(' / ') : ''].filter(Boolean).join(' ')
   return (
     <div className="ref-ideas">
       <div className="ref-ideas-head">
@@ -476,6 +498,9 @@ function RefIdeas({ refId, lang, take, note, value, onPick }) {
                 <span className="idea-body">
                   {i.caption && <b className="idea-cap">{i.caption}</b>}
                   <span>{i.idea}</span>
+                  {(i.lines || []).length > 0 && (
+                    <span className="idea-lines">{i.lines.map((l, k) => <span key={k}><b>{l.who}:</b> {l.text}</span>)}</span>
+                  )}
                   {i.why && <span className="hint">{i.why}</span>}
                 </span>
                 {on ? <span className="idea-on"><IconCheck size={14} stroke={3} /></span> : <IconArrowRight size={18} className="idea-go" />}
