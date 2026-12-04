@@ -154,6 +154,33 @@ async def projects(status: str = ""):
     return out
 
 
+def _ref_rule(a, take=None, note=""):
+    """Что именно взять из образца — чтобы не копировать ролик один в один."""
+    take = set(take or ["format", "humor", "caption"])
+    parts = []
+    if "format" in take:
+        parts.append("Follow the reference FORMAT: " + (a.get("rule") or ""))
+    if "humor" in take:
+        parts.append("Use the same humor mechanics (why it works: " + (a.get("why_works") or "") + ").")
+    else:
+        parts.append("Use a different kind of joke than the reference.")
+    if "caption" in take and a.get("top_text_pattern"):
+        parts.append("top_text should follow this pattern (new words): " + a["top_text_pattern"])
+    if "situation" in take:
+        parts.append("Base the story on the same kind of situation, retold in your own way with a new twist and new punchline: "
+                     + (a.get("summary") or ""))
+    else:
+        parts.append("Invent a completely NEW situation and plot — do NOT reuse the reference story (" + (a.get("summary") or "") + ").")
+    if "chars" in take:
+        parts.append("Characters may be similar types to the reference, but not the same people.")
+    else:
+        parts.append("Use completely different characters.")
+    if (note or "").strip():
+        parts.append("USER WISH (most important, follow it): " + note.strip()[:500])
+    parts.append("Never copy the reference joke, lines or caption word for word.")
+    return " ".join(parts)
+
+
 @app.post("/api/projects")
 async def create(body: dict):
     fmt = body.get("format") if body.get("format") in FORMATS else "meme"
@@ -179,7 +206,7 @@ async def create(body: dict):
         if r:
             import json as _j
             a = _j.loads(r["analysis"])
-            opts["ref_rule"] = a.get("rule", "")
+            opts["ref_rule"] = _ref_rule(a, body.get("ref_take"), body.get("ref_note"))
             opts["ref_id"] = int(body["ref_id"])
             if a.get("subtitles") in ("word", "phrase", "none"):
                 opts["sub_mode"] = a["subtitles"]

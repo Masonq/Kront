@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { IconMoodHappy, IconMessages, IconBuildingBank, IconCamera, IconCube, IconBrush, IconBulb, IconSparkles, IconFlame, IconArrowRight, IconCheck, IconUserPlus, IconVideo, IconX, IconTrendingUp, IconUpload, IconWalk, IconMapPin, IconPhotoScan, IconMovie, IconLink, IconDownload } from '@tabler/icons-react'
 import { api, get, post, usd, waitJob } from '../api.js'
-import { Ava, Btn, Card, Field, Modal, Seg, Toggle, useToast } from '../ui.jsx'
+import { Ava, Btn, Card, Chips, Field, Modal, Seg, Toggle, useToast } from '../ui.jsx'
 
 const FORMATS = [
   ['meme', 'Мем-сцена', 'Одна смешная ситуация и подпись сверху. 8–15 секунд', IconMoodHappy, 'f-meme'],
@@ -15,6 +15,7 @@ const STYLES = [
   ['pixar', '3D-мульт', 'В духе Pixar', IconCube, 's-pixar'],
   ['cartoon2d', '2D-мульт', 'Рисованный', IconBrush, 's-2d'],
 ]
+const REF_TAKE = [['format', 'Подачу и монтаж'], ['humor', 'Механику шутки'], ['caption', 'Подпись сверху'], ['situation', 'Ту же ситуацию по-своему'], ['chars', 'Похожих героев']]
 const SCENES = { meme: [1, 1], dialog: [5, 2], fact: [6, 1], motion: [1, 1] }
 
 export default function NewVideo() {
@@ -98,9 +99,9 @@ export default function NewVideo() {
     setMotionBusy(false)
   }
   const useRef_ = (r) => {
-    setF((x) => ({ ...x, ref_id: r.id, format: r.format, style: r.style, idea: x.idea || r.idea || '', rubric: '' }))
+    setF((x) => ({ ...x, ref_id: r.id, format: r.format, style: r.style, idea: '', rubric: '', ref_take: x.ref_take || ['format', 'humor', 'caption'], ref_note: '' }))
     setRef(null)
-    toast('Образец выбран — ролик будет в этом формате')
+    toast('Образец выбран — отметь, что из него взять')
   }
 
   const pickRubric = (k) => {
@@ -161,6 +162,19 @@ export default function NewVideo() {
             <button className="icon-btn sm" onClick={() => setF((x) => ({ ...x, ref_id: undefined }))} aria-label="Убрать образец"><IconX size={16} /></button>
           </div>
         )}
+        {f.ref_id && (
+          <div className="ref-take">
+            <Field label="Что взять из образца" hint="Не отмеченное ИИ придумает заново — копии не будет">
+              <Chips multi value={f.ref_take || []} onChange={(v) => setF((x) => ({ ...x, ref_take: v }))} options={REF_TAKE} />
+            </Field>
+            <Field label="Что сделать по-своему" hint="Необязательно. Например: вместо «Поля чудес» — «Битва экстрасенсов», герой — кот">
+              <textarea className="input" rows={2} value={f.ref_note || ''} onChange={(e) => setF((x) => ({ ...x, ref_note: e.target.value }))} placeholder="Своя ситуация, герои, место, концовка…" />
+            </Field>
+            {refs.find((r) => r.id === f.ref_id)?.idea && !f.idea && (
+              <button className="link-btn" onClick={() => set('idea')(refs.find((r) => r.id === f.ref_id).idea)}><IconBulb size={16} />Взять идею ИИ: {refs.find((r) => r.id === f.ref_id).idea.slice(0, 70)}</button>
+            )}
+          </div>
+        )}
         {ref && (
           <div className="ref-card">
             {ref.sheet && <img src={ref.sheet} alt="" />}
@@ -168,7 +182,7 @@ export default function NewVideo() {
               <b>{ref.summary}</b>
               {ref.why_works && <span className="hint">Почему заходит: {ref.why_works}</span>}
               <span className="hint">{({ meme: 'Мем-сцена', dialog: 'Мультик-диалог', fact: 'Факт' })[ref.format]} · {({ photo: 'Фотореализм', pixar: '3D-мульт', cartoon2d: '2D-мульт' })[ref.style]}</span>
-              <Btn kind="primary" icon={IconSparkles} onClick={() => useRef_(ref)}>Сделать по этому образцу</Btn>
+              <Btn kind="primary" icon={IconSparkles} onClick={() => useRef_(ref)}>Взять за образец</Btn>
             </div>
           </div>
         )}
