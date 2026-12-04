@@ -21,7 +21,7 @@ export default function Autopilot() {
       autopilot: s.autopilot, autopilot_hours: s.autopilot_hours, autopilot_formats: s.autopilot_formats,
       autopilot_styles: s.autopilot_styles, autopilot_langs: s.autopilot_langs, autopilot_topics: s.autopilot_topics,
       autopilot_publish: s.autopilot_publish, daily_budget_credits: s.daily_budget_credits,
-      autopilot_rubrics: s.autopilot_rubrics, autopilot_cast: s.autopilot_cast, autopilot_learn: s.autopilot_learn, autopilot_trends: s.autopilot_trends, autopilot_series: s.autopilot_series,
+      autopilot_rubrics: s.autopilot_rubrics, autopilot_cast: s.autopilot_cast, autopilot_learn: s.autopilot_learn, autopilot_trends: s.autopilot_trends, autopilot_series: s.autopilot_series, autopilot_refs: s.autopilot_refs,
     }
     await put('/settings', body)
     setDirty(false)
@@ -59,7 +59,8 @@ export default function Autopilot() {
         )}
         <Toggle value={s.autopilot_cast === '1'} onChange={(v) => set('autopilot_cast', v ? '1' : '0')} label="Звать героев из труппы" hint="В диалогах часто будут играть твои постоянные герои — получаются сериалы" />
         <Toggle value={s.autopilot_series !== '0'} onChange={(v) => set('autopilot_series', v ? '1' : '0')} label="Выпускать серии сериалов" hint="Половина слотов — следующая серия одного из сериалов (вкладка «Сериалы» в «Студии»)" />
-        <Toggle value={s.autopilot_trends !== '0'} onChange={(v) => set('autopilot_trends', v ? '1' : '0')} label="Темы из трендов" hint="Половина роликов — на свежие темы: тренды дня, праздники, «в этот день в истории»" />
+        <Toggle value={s.autopilot_refs !== '0'} onChange={(v) => set('autopilot_refs', v ? '1' : '0')} label="Делать по моим хитам" hint="Половина роликов — в подаче твоих образцов (что ты загружал в «По образцу»), но с новой шуткой" />
+        <Toggle value={s.autopilot_trends !== '0'} onChange={(v) => set('autopilot_trends', v ? '1' : '0')} label="Темы из того, что сейчас в ходу" hint="Популярное на Пикабу, свежие мемы, праздники, «в этот день в истории»" />
         <Toggle value={s.autopilot_learn !== '0'} onChange={(v) => set('autopilot_learn', v ? '1' : '0')} label="Учиться на просмотрах" hint="Чаще делает те рубрики, стили и форматы, что набирают больше просмотров (когда наберётся статистика)" />
         <Field label="Темы" hint="По одной на строку. Пусто — любые темы. ИИ оценивает идеи и берёт самую сильную, не повторяясь">
           <textarea className="input" rows={4} value={s.autopilot_topics} onChange={(e) => set('autopilot_topics', e.target.value)} placeholder={'животные ведут себя как люди\nофис и начальник\nтайны истории'} />

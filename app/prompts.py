@@ -84,7 +84,7 @@ Humour: smart, relatable, observational or absurd; no cringe, no explaining the 
     return [{"role": "system", "content": sys}, {"role": "user", "content": user}]
 
 
-def ideas_messages(fmt, style, lang, topic, trends=None):
+def ideas_messages(fmt, style, lang, topic, trends=None, hits=None):
     lang_name = LANGS.get(lang, "Russian")
     fmts = fmt or "meme, dialog, fact"
     sys = f"""IDEAS. You generate ideas for viral vertical AI videos (Reels/TikTok/Shorts).
@@ -93,6 +93,11 @@ Give 8 diverse ideas for format(s): {fmts}. Language of ideas: {lang_name}.
 Rate each 1–10 for viral potential (honestly) and explain in a few words why.
 Return ONLY JSON: {{"ideas":[{{"idea":"1–2 sentences","format":"meme|dialog|fact","style":"photo|pixar|cartoon2d","score":8,"why":"short"}}]}}"""
     user = f"Topic/direction: {topic}" if topic else "Any topics: animals, everyday life, work, family, history, objects that come alive."
+    if hits:
+        user += ("\nPROVEN VIRAL FORMATS the user saved (these videos went viral). Make at least half of the ideas in these formats: "
+                 "same presentation and humor mechanics, completely new subject and joke. Mention in 'why' which format you used: "
+                 + " | ".join(f"[{i + 1}] {h.get('summary', '')} — why it works: {h.get('why_works', '')} — format: {h.get('structure_ru') or h.get('rule', '')}"
+                              for i, h in enumerate(hits[:5])))
     if trends:
         user += ("\nFresh trends and dates (use for at least half of the ideas, timely jokes get more views; "
                  "avoid tragedies, politics and real people): " + "; ".join(trends[:25]))
@@ -292,3 +297,47 @@ def motion_prompt(style, sc):
     return (f"The character from the image ({ch.get('look', '')}) performs exactly the same body motion and dance as the person "
             f"in the reference video, {STYLES[style]['label']} style, keep the character design, background and proportions "
             "from the image, smooth natural movement, no text on screen.")
+
+
+def ref_rule(a, take=None, note=""):
+    """Что именно взять из образца — чтобы не копировать ролик один в один."""
+    take = set(take or ["format", "humor", "caption"])
+    parts = []
+    if "format" in take:
+        parts.append("Follow the reference PRESENTATION: " + (a.get("rule") or ""))
+        dur = min(60.0, float(a.get("duration") or 0))
+        if dur:
+            n = max(1, int(-(-dur // 8)))
+            beats = "; ".join(f"{x.get('t')}s: {x.get('what')}" for x in (a.get("beats") or []) if isinstance(x, dict))
+            parts.append(
+                f"STRUCTURE (overrides the default scene count of the format): total length must be about {dur:.0f} seconds. "
+                f"The reference has {a.get('shots') or 1} camera shot(s); camera: {a.get('camera') or 'same as reference'}. "
+                + (f"Make {n} consecutive scenes filmed from EXACTLY the same camera angle and framing, each continuing the action of the "
+                   "previous one, so together they look like one continuous shot. " if int(a.get('shots') or 1) <= 1 and n > 1 else
+                   f"Use about {max(n, int(a.get('shots') or 1))} scenes. ")
+                + "Each scene has a 'seconds' field (4, 6 or 8) and the sum of seconds must be close to the total length. "
+                + (f"Keep the same beat timing, new content: {beats}. " if beats else "")
+                + f"Delivery: speech={a.get('speech') or 'none'}; audio: {a.get('audio') or 'as in reference'}.")
+    if "humor" in take:
+        if a.get("transcript") and "unavailable" not in a["transcript"]:
+            parts.append("Reference speech (for rhythm and tone only, never copy lines): " + a["transcript"][:600])
+        parts.append("Use the same humor mechanics (why it works: " + (a.get("why_works") or "") + ").")
+    else:
+        parts.append("Use a different kind of joke than the reference.")
+    if "caption" in take and a.get("top_text_pattern"):
+        parts.append("top_text should follow this pattern (new words): " + a["top_text_pattern"])
+    if "situation" in take:
+        parts.append("Base the story on the same kind of situation, retold in your own way with a new twist and new punchline: "
+                     + (a.get("summary") or ""))
+    else:
+        parts.append("Invent a completely NEW situation and plot — do NOT reuse the reference story (" + (a.get("summary") or "") + ").")
+    if "chars" in take:
+        parts.append("Characters may be similar types to the reference, but not the same people.")
+    else:
+        parts.append("Use completely different characters.")
+    if (note or "").strip():
+        parts.append("USER WISH (most important, follow it): " + note.strip()[:500])
+    parts.append("Never copy the reference joke, lines or caption word for word.")
+    return " ".join(parts)
+
+

@@ -170,24 +170,40 @@ async def _diag_run(st):
 
 
 # ---------- тренды ----------
+_POLITICS = re.compile(r"(путин|президент|госдум|выбор|войн|сво\b|украин|санкц|капитализм|политик|трамп|байден|депутат|митинг|теракт|погиб|убий|суд\b|арест)", re.I)
+
+
 async def fetch_trends():
+    """Что сейчас смешит людей: популярное на Пикабу, свежие мемы мира, праздники и «в этот день»."""
     items = []
     async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 Kadro"}) as c:
-        for geo in ("RU", "US"):
-            try:
-                r = await c.get(f"https://trends.google.com/trending/rss?geo={geo}")
-                for t in re.findall(r"<item>.*?<title>(.*?)</title>", r.text, re.S)[:15]:
-                    items.append({"src": f"Google {geo}", "text": html.unescape(t.strip())})
-            except Exception:
-                pass
+        try:
+            r = await c.get("https://pikabu.ru/xmlfeeds.php?cmd=popular")
+            txt = r.content.decode("cp1251", errors="ignore")
+            for t in re.findall(r"<item>\s*<title><!\[CDATA\[(.*?)\]\]></title>", txt, re.S)[:40]:
+                t = html.unescape(t.strip())
+                if t and not _POLITICS.search(t):
+                    items.append({"src": "Пикабу", "text": t[:120]})
+                if sum(1 for i in items if i["src"] == "Пикабу") >= 14:
+                    break
+        except Exception:
+            pass
+        try:
+            r = await c.get("https://knowyourmeme.com/newsfeed.rss")
+            for t in re.findall(r"<item>.*?<title>(.*?)</title>", r.text, re.S)[:10]:
+                t = html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", t)).strip()
+                if t and not _POLITICS.search(t):
+                    items.append({"src": "Мемы мира", "text": t[:140]})
+        except Exception:
+            pass
         try:
             now = datetime.now()
             r = await c.get(f"https://api.wikimedia.org/feed/v1/wikipedia/ru/onthisday/all/{now:%m}/{now:%d}")
             data = r.json()
             for h in (data.get("holidays") or [])[:6]:
                 items.append({"src": "Праздник", "text": h.get("text", "")[:140]})
-            for e in (data.get("selected") or data.get("events") or [])[:10]:
-                items.append({"src": f"В этот день, {e.get('year')}", "text": e.get("text", "")[:160]})
+            for ev in (data.get("selected") or data.get("events") or [])[:8]:
+                items.append({"src": f"В этот день, {ev.get('year')}", "text": ev.get("text", "")[:160]})
         except Exception:
             pass
     if items:
@@ -197,7 +213,8 @@ async def fetch_trends():
 
 def trends_list():
     try:
-        return json.loads(db.get_setting("trends") or "{}").get("items") or []
+        items = json.loads(db.get_setting("trends") or "{}").get("items") or []
+        return [i for i in items if not str(i.get("src", "")).startswith("Google")]
     except Exception:
         return []
 

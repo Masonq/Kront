@@ -30,6 +30,7 @@ export default function NewVideo() {
   const [ideasOpen, setIdeasOpen] = useState(false)
   const [topic, setTopic] = useState('')
   const [useTrends, setUseTrends] = useState(true)
+  const [hits, setHits] = useState(null)
   const [trends, setTrends] = useState([])
   const [refs, setRefs] = useState([])
   const [ref, setRef] = useState(null)
@@ -144,7 +145,7 @@ export default function NewVideo() {
   const loadIdeas = async () => {
     setIdeasOpen(true)
     setIdeas(null)
-    try { setIdeas(await post('/ideas', { format: f.format, style: f.style, lang: f.lang, topic, trends: useTrends })) } catch (e) { toast(e.message, 'err'); setIdeasOpen(false) }
+    try { setIdeas(await post('/ideas', { format: f.format, style: f.style, lang: f.lang, topic, trends: useTrends, hits: hits ?? refs.slice(0, 5).map((r) => r.id) })) } catch (e) { toast(e.message, 'err'); setIdeasOpen(false) }
   }
   const create = async () => {
     if (motion && !f.motion_video) return toast('Загрузи видео с движением', 'err')
@@ -386,12 +387,27 @@ export default function NewVideo() {
           <input className="input" placeholder="Тема, например: кошки" value={topic} onChange={(e) => setTopic(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && loadIdeas()} />
           <Btn kind="primary" icon={IconSparkles} onClick={loadIdeas}>{ideas ? 'Ещё' : 'Придумать'}</Btn>
         </div>
+        {refs.length > 0 && (
+          <div className="trend-row">
+            <div className="hits-head"><b>По моим хитам</b><span className="hint">Ролики, которые ты дал как образец. Половина идей будет в их подаче</span></div>
+            <div className="trend-chips">
+              {refs.slice(0, 8).map((r) => {
+                const sel = (hits ?? refs.slice(0, 5).map((x) => x.id)).includes(r.id)
+                return (
+                  <button key={r.id} className={`hit-chip ${sel ? 'on' : ''}`} onClick={() => setHits((h) => { const cur = h ?? refs.slice(0, 5).map((x) => x.id); return sel ? cur.filter((x) => x !== r.id) : [...cur, r.id].slice(0, 5) })}>
+                    {r.sheet && <img src={r.sheet} alt="" />}<span>{(r.summary || '').slice(0, 50)}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
         <div className="trend-row">
-          <Toggle value={useTrends} onChange={setUseTrends} label="Учитывать тренды" hint="Свежие темы дня, праздники и «в этот день в истории»" />
+          <Toggle value={useTrends} onChange={setUseTrends} label="Учитывать, что сейчас в ходу" hint="Популярное на Пикабу, свежие мемы, праздники и «в этот день в истории». Политику и трагедии не берём" />
           {useTrends && trends.length > 0 && (
             <div className="trend-chips">
               {trends.slice(0, 12).map((t, i) => (
-                <button key={i} className="trend-chip" onClick={() => setTopic(t.text)} title={t.src}><IconTrendingUp size={13} />{t.text.length > 48 ? t.text.slice(0, 48) + '…' : t.text}</button>
+                <button key={i} className="trend-chip" onClick={() => setTopic(t.text)} title={t.src}><span className="trend-src">{t.src.startsWith('В этот день') ? 'история' : t.src.toLowerCase()}</span>{t.text.length > 48 ? t.text.slice(0, 48) + '…' : t.text}</button>
               ))}
             </div>
           )}

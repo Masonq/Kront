@@ -155,45 +155,7 @@ async def projects(status: str = ""):
 
 
 def _ref_rule(a, take=None, note=""):
-    """Что именно взять из образца — чтобы не копировать ролик один в один."""
-    take = set(take or ["format", "humor", "caption"])
-    parts = []
-    if "format" in take:
-        parts.append("Follow the reference PRESENTATION: " + (a.get("rule") or ""))
-        dur = min(60.0, float(a.get("duration") or 0))
-        if dur:
-            n = max(1, int(-(-dur // 8)))
-            beats = "; ".join(f"{x.get('t')}s: {x.get('what')}" for x in (a.get("beats") or []) if isinstance(x, dict))
-            parts.append(
-                f"STRUCTURE (overrides the default scene count of the format): total length must be about {dur:.0f} seconds. "
-                f"The reference has {a.get('shots') or 1} camera shot(s); camera: {a.get('camera') or 'same as reference'}. "
-                + (f"Make {n} consecutive scenes filmed from EXACTLY the same camera angle and framing, each continuing the action of the "
-                   "previous one, so together they look like one continuous shot. " if int(a.get('shots') or 1) <= 1 and n > 1 else
-                   f"Use about {max(n, int(a.get('shots') or 1))} scenes. ")
-                + "Each scene has a 'seconds' field (4, 6 or 8) and the sum of seconds must be close to the total length. "
-                + (f"Keep the same beat timing, new content: {beats}. " if beats else "")
-                + f"Delivery: speech={a.get('speech') or 'none'}; audio: {a.get('audio') or 'as in reference'}.")
-    if "humor" in take:
-        if a.get("transcript") and "unavailable" not in a["transcript"]:
-            parts.append("Reference speech (for rhythm and tone only, never copy lines): " + a["transcript"][:600])
-        parts.append("Use the same humor mechanics (why it works: " + (a.get("why_works") or "") + ").")
-    else:
-        parts.append("Use a different kind of joke than the reference.")
-    if "caption" in take and a.get("top_text_pattern"):
-        parts.append("top_text should follow this pattern (new words): " + a["top_text_pattern"])
-    if "situation" in take:
-        parts.append("Base the story on the same kind of situation, retold in your own way with a new twist and new punchline: "
-                     + (a.get("summary") or ""))
-    else:
-        parts.append("Invent a completely NEW situation and plot — do NOT reuse the reference story (" + (a.get("summary") or "") + ").")
-    if "chars" in take:
-        parts.append("Characters may be similar types to the reference, but not the same people.")
-    else:
-        parts.append("Use completely different characters.")
-    if (note or "").strip():
-        parts.append("USER WISH (most important, follow it): " + note.strip()[:500])
-    parts.append("Never copy the reference joke, lines or caption word for word.")
-    return " ".join(parts)
+    return prompts.ref_rule(a, take, note)
 
 
 @app.post("/api/projects")
@@ -856,7 +818,14 @@ async def delete(pid: int):
 async def ideas(body: dict):
     fmt = body.get("format") or ""
     tr = extras.trends_text() if body.get("trends", True) else None
-    d = await llm.chat(prompts.ideas_messages(fmt, body.get("style") or "", body.get("lang") or "ru", body.get("topic") or "", tr), None, "ideas", 1.0)
+    hits = []
+    import json as _j
+    for rid in (body.get("hits") or [])[:5]:
+        r = db.q1("SELECT analysis FROM refs WHERE id=?", (int(rid),))
+        if r:
+            hits.append(_j.loads(r["analysis"]))
+    d = await llm.chat(prompts.ideas_messages(fmt, body.get("style") or "", body.get("lang") or "ru", body.get("topic") or "", tr, hits),
+                       None, "ideas", 1.0)
     items = d.get("ideas", [])
     items.sort(key=lambda i: -float(i.get("score") or 0))
     return items

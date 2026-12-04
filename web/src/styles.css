@@ -855,3 +855,10 @@ img.sheet { width: 400% !important; height: auto !important; max-width: none; ob
 .char { flex-direction: row; align-items: flex-start; }
 .char-sheet { width: 46%; max-width: 230px; flex: none; }
 .char-body .input.bare.strong { padding-top: 0; }
+.hits-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.hits-head b { font-size: 15px; }
+.hit-chip { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border-radius: 12px; background: var(--s2); border: 1.5px solid var(--line); font-size: 12.5px; color: #c9c9d3; max-width: 100%; text-align: left; }
+.hit-chip img { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; flex: none; }
+.hit-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit-chip.on { border-color: var(--acc); color: var(--text); }
+.trend-src { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--acc); margin-right: 2px; }

@@ -18,9 +18,9 @@ def spent_today():
     return r["c"], r["u"]
 
 
-async def pick_idea(fmt, style, lang, topic, pid=None, trends=None):
+async def pick_idea(fmt, style, lang, topic, pid=None, trends=None, hits=None):
     recent = [r["title"] for r in db.q("SELECT title FROM projects WHERE title!='' ORDER BY id DESC LIMIT 30")]
-    msgs = prompts.ideas_messages(fmt, style, lang, topic, trends)
+    msgs = prompts.ideas_messages(fmt, style, lang, topic, trends, hits)
     if recent:
         msgs[1]["content"] += "\nDo NOT repeat these recent videos: " + "; ".join(recent)
     d = await llm.chat(msgs, pid, "ideas", temperature=1.0)
@@ -79,8 +79,22 @@ async def tick():
     if rubric:
         topic = (topic + "; " if topic else "") + RUBRICS[rubric]["rule"]
     tr = extras.trends_text() if s.get("autopilot_trends", "1") == "1" and random.random() < 0.5 else None
-    idea = await pick_idea(fmt, style, lang, topic, trends=tr)
     opts = {"rubric": rubric, "cast": cast, "quality": "final"}
+    refs = db.q("SELECT id, analysis FROM refs ORDER BY id DESC LIMIT 12") if s.get("autopilot_refs", "1") != "0" else []
+    if refs and random.random() < 0.5:
+        import json as _j
+        ref = random.choice(refs)
+        an = _j.loads(ref["analysis"])
+        fmt = an.get("format") if an.get("format") in ("meme", "dialog", "fact") else fmt
+        style = an.get("style") if an.get("style") in styles else style
+        opts.update({"rubric": None, "ref_id": ref["id"], "ref_rule": prompts.ref_rule(an, ["format", "humor", "caption"], "")})
+        if int(an.get("shots") or 1) <= 1 and float(an.get("duration") or 0) > 8.5:
+            opts["continuous"] = True
+        topic = ""
+        hits = [an]
+    else:
+        hits = None
+    idea = await pick_idea(fmt, style, lang, topic, trends=tr, hits=hits)
     pipeline.create_project(fmt, style, lang, idea, review_script=False, review_frames=False,
                             publish_auto=s["autopilot_publish"] == "1", autopilot=True,
                             opts={k: v for k, v in opts.items() if v})
