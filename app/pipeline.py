@@ -901,6 +901,58 @@ def _render(p, sc, clips, voices, music=None, sfx_files=None):
     return str(final), total, str(cov)
 
 
+# ---------- пересборка без генерации ----------
+def rerender(pid):
+    """Пересобрать готовый ролик из уже готовых частей: ничего не заказывается и не оплачивается."""
+    if pid in _running:
+        return False
+    t = asyncio.get_event_loop().create_task(_rerender(pid))
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+    return True
+
+
+async def _rerender(pid):
+    if pid in _running:
+        return
+    _running.add(pid)
+    try:
+        p = db.project(pid)
+        sc = p["script"]
+        scenes = sc.get("scenes") or []
+        done = {(a["kind"], a["key"]): a["path"] for a in db.assets(pid)
+                if a["status"] == "done" and a["path"] and Path(a["path"]).exists()}
+        clips = {s["id"]: done.get(("clip", s["id"])) for s in scenes}
+        if not scenes or not all(clips.values()):
+            db.log(pid, "Пересборка пропущена: не все сцены готовы (ничего не заказывал)", "warn")
+            return
+        voices = {s["id"]: done[("voice", s["id"])] for s in scenes if ("voice", s["id"]) in done}
+        mode = music_mode(p)
+        music = None
+        if mode.startswith("lib:"):
+            r = db.q1("SELECT path FROM music WHERE id=?", (int(mode[4:]),))
+            music = r["path"] if r and Path(r["path"]).exists() else None
+        elif mode == "ai":
+            music = done.get(("music", "bg"))
+        sfx_files = {}
+        if fx_on(p):
+            for name in {s.get("sfx") for s in scenes if s.get("sfx")}:
+                f = MEDIA_DIR / "sfx" / f"{name}.mp3"
+                if f.exists():
+                    sfx_files[name] = str(f)
+        db.update_project(pid, status="running", stage="render", progress=95)
+        final, dur, cov = await asyncio.to_thread(_render, p, sc, clips, voices, music, sfx_files)
+        opts = db.project(pid)["opts"]
+        opts.pop("render_sig", None)
+        db.update_project(pid, final=final, duration=dur, cover=cov, opts=opts, status="done", stage="done", progress=100)
+        db.log(pid, f"Пересобрано без генерации ({dur:.0f} с)")
+    except Exception as e:  # noqa
+        db.update_project(pid, status="done")
+        db.log(pid, f"Пересборка не удалась: {str(e)[:200]}", "error")
+    finally:
+        _running.discard(pid)
+
+
 # ---------- действия из панели ----------
 def approve(pid, what):
     p = db.project(pid)

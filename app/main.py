@@ -369,9 +369,16 @@ async def options(pid: int, body: dict):
     if "publish_auto" in body:
         kw["publish_auto"] = int(bool(body["publish_auto"]))
     db.update_project(pid, **kw)
-    rerender = any(k in body for k in ("top_text", "sub_mode", "music", "music_volume", "trim", "voices", "fx"))
-    if p["status"] in ("done", "failed", "stopped") and rerender and pid not in pipeline._running:
-        pipeline.kick(pid)
+    rerender = any(k in body for k in ("top_text", "sub_mode", "music", "music_volume", "trim", "fx"))
+    ready = p["status"] == "done" and p["final"] and Path(p["final"]).exists()
+    if not ready or pid in pipeline._running or not (rerender or "voices" in body):
+        # ролик не доделан или остановлен — только сохраняем, ничего не запускаем и не тратим
+        return {"ok": True, "saved_only": not ready}
+    need_music = body.get("music") == "ai" and not (db.asset(pid, "music", "bg") or {}).get("path")
+    if "voices" in body or need_music:
+        pipeline.kick(pid)  # нужна генерация: новый трек (≈ $0.06) или другие голоса
+    else:
+        pipeline.rerender(pid)
     return {"ok": True}
 
 
@@ -645,7 +652,7 @@ async def set_fact_mode(pid: int, body: dict):
     opts = p["opts"]
     opts["fact_mode"] = mode
     db.update_project(pid, opts=opts)
-    if p["status"] in ("done", "failed", "stopped") and pid not in pipeline._running:
+    if p["status"] == "done" and pid not in pipeline._running:
         pipeline.kick(pid)
     return {"ok": True}
 

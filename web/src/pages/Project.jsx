@@ -32,10 +32,32 @@ function AssetState({ a }) {
   return <span className="astate muted">в очереди</span>
 }
 
-function QaFlag({ a }) {
-  if (!a?.qa || a.qa.ok !== false) return null
-  const txt = (a.qa.issues || []).join(', ') || (a.qa.text ? 'текст в кадре' : 'брак')
-  return <div className="qa-flag"><IconAlertTriangle size={14} /><span>ИИ заметил проблему: {txt}</span></div>
+function SceneStatus({ fr, cl }) {
+  const w = (a) => a && ['working', 'pending'].includes(a.status)
+  let t = null
+  if (fr?.status === 'failed' || cl?.status === 'failed') t = ['red', <IconAlertTriangle size={13} key="i" />, 'ошибка']
+  else if (fr?.status === 'working') t = ['blue', <IconLoader2 size={13} className="spin" key="i" />, 'рисую кадр']
+  else if (cl?.status === 'working') t = ['blue', <IconLoader2 size={13} className="spin" key="i" />, 'делаю видео']
+  else if (w(fr) || w(cl) || (fr && !cl)) t = ['muted', null, 'в очереди']
+  else if (fr?.status === 'done' && cl?.status === 'done') t = ['green', <IconCheck size={13} key="i" />, 'готово']
+  if (!t) return <span className="scene-status" />
+  return <span className={`scene-status ${t[0]}`}>{t[1]}{t[2]}</span>
+}
+
+const low = (t) => (t ? t[0].toLowerCase() + t.slice(1) : t)
+
+function QaNote({ fr, cl }) {
+  const items = [[fr, 'кадре'], [cl, 'видео']].filter(([a]) => a?.qa && a.qa.ok === false)
+  if (!items.length) return null
+  return (
+    <div className="qa-note">
+      <IconAlertTriangle size={14} />
+      <span>
+        {items.map(([a, w]) => `В ${w}: ${low(((a.qa.issues || []).join(', ') || (a.qa.text ? 'лишний текст' : 'возможен брак')).replace(/\.$/, ''))}`).join('. ')}.
+        {' '}ИИ уже пробовал переделать — если мешает, нажми «{items[0][1] === 'кадре' ? 'Кадр' : 'Видео'}».
+      </span>
+    </div>
+  )
 }
 
 function Trim({ sid, dur, value, onCommit, disabled }) {
@@ -119,7 +141,7 @@ export default function Project() {
   const act = (path, body, msg) => async () => {
     try { await post(`/projects/${id}/${path}`, body || {}); msg && toast(msg); await load() } catch (e) { toast(e.message, 'err') }
   }
-  const opt = (body, msg) => post(`/projects/${id}/options`, body).then(() => { msg && toast(msg); load() }).catch((e) => toast(e.message, 'err'))
+  const opt = (body, msg) => post(`/projects/${id}/options`, body).then((r) => { toast(r?.saved_only ? 'Сохранено — применится, когда ролик будет готов. Ничего не запускаю' : msg); load() }).catch((e) => toast(e.message, 'err'))
   const approveScript = async () => {
     if (dirty) await saveScript()
     await act('approve', { what: 'script' }, 'Поехали — генерирую')()
@@ -256,7 +278,7 @@ export default function Project() {
 
           {p.final && (
             <div className="subs-bar">
-              <div className="subs-head"><span>Субтитры</span><span className="hint">{busy ? 'Пересобираю…' : 'меняется бесплатно'}</span></div>
+              <div className="subs-head"><span>Субтитры</span><span className="hint">{busy ? (p.stage === 'render' ? 'Пересобираю…' : 'ролик ещё делается') : 'меняется бесплатно'}</span></div>
               <Seg value={p.opts?.sub_mode || 'auto'} onChange={(v) => opt({ sub_mode: v }, v === 'none' ? 'Убираю субтитры' : 'Меняю субтитры')}
                 options={[['auto', 'Авто'], ['word', 'По слову'], ['phrase', 'Фразами'], ['none', 'Выкл']]} />
               <div className="subs-head second"><span>Музыка</span><span className="hint">{musicVal === 'ai' && !am['music:bg'] ? 'трек ≈ $0.06' : 'тише под речью'}</span></div>
@@ -349,22 +371,26 @@ export default function Project() {
                   const a = am[`char:${c.id}`]
                   return (
                     <div key={c.id} className="char">
-                      <div className="char-img" onClick={() => a?.url && setViewer({ type: 'img', url: a.url })}>
-                        {a?.url ? <Ava src={a.url} /> : <IconUser size={26} stroke={1.4} />}
-                      </div>
+                      <button className="char-sheet" onClick={() => a?.url && setViewer({ type: 'img', url: a.url })} aria-label="Открыть картинку героя">
+                        {a?.url ? <img src={a.url} alt="" /> : <span className="char-empty">{a?.status === 'working' ? <IconLoader2 size={22} className="spin" /> : <IconUser size={26} stroke={1.4} />}</span>}
+                        {a && a.status !== 'done' && <span className="char-state"><AssetState a={a} /></span>}
+                      </button>
                       <div className="char-body">
                         <input className="input bare strong" value={c.name} disabled={!editable} onChange={(e) => upd((d) => { d.characters[i].name = e.target.value })} />
-                        <AutoText className="bare small" value={c.look} disabled={!editable} onChange={(e) => upd((d) => { d.characters[i].look = e.target.value })} placeholder="Внешность" />
                         {fixedVoices && meta && (
                           <VoicePick meta={meta} value={c.voice_id} disabled={!editable} onChange={(v) => upd((d) => { d.characters[i].voice_id = v })} />
                         )}
-                        <div className="row-between">
-                          <AssetState a={a} />
-                          <span className="row-gap tight">
+                        <details className="scene-more">
+                          <summary>Как выглядит <IconChevronDown size={14} /></summary>
+                          <AutoText className="input small" value={c.look} disabled={!editable} onChange={(e) => upd((d) => { d.characters[i].look = e.target.value })} placeholder="Внешность" />
+                          <span className="hint tiny">Описание для ИИ-художника, поэтому по-английски. Можно писать и по-русски</span>
+                        </details>
+                        {(a?.url || (a && editable)) && (
+                          <div className="char-actions">
                             {a?.url && <Btn small icon={IconUserPlus} onClick={() => toCast(c.id)} title="Сохранить героя для других роликов">В труппу</Btn>}
                             {a && editable && <Btn small icon={IconRefresh} title="Переделает и кадры с этим героем" onClick={act('regen', { kind: 'char', key: c.id }, 'Переделываю героя')}>Заново<span className="tag-price">{usd(sp._char || 0.09)}</span></Btn>}
-                          </span>
-                        </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )
@@ -384,62 +410,64 @@ export default function Project() {
                 const cl = am[`clip:${s.id}`]
                 const trim = p.opts?.trim?.[s.id]
                 return (
-                  <div key={s.id || `new${i}`} className={`scene ${cl?.qa?.ok === false || fr?.qa?.ok === false ? 'bad' : ''}`}>
-                    <div className="scene-media">
-                      <div className="scene-n">{i + 1}</div>
-                      {cl?.url ? (
-                        <button className="scene-thumb" onClick={() => setViewer({ type: 'video', url: cl.url })}>
-                          {fr?.url && <img src={fr.url} alt="" />}<span className="scene-play"><IconPlayerPlay size={18} /></span>
-                        </button>
-                      ) : fr?.url ? (
-                        <button className="scene-thumb" onClick={() => setViewer({ type: 'img', url: fr.url })}><img src={fr.url} alt="" /></button>
-                      ) : (
-                        <div className="scene-thumb empty">{fr?.status === 'working' ? <IconLoader2 size={20} className="spin" /> : <IconPhoto size={22} stroke={1.4} />}</div>
-                      )}
-                      {editable && scenes.length > 1 && (
-                        <div className="scene-move">
-                          <button className="icon-btn sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Выше"><IconChevronUp size={16} /></button>
-                          <button className="icon-btn sm" disabled={i === scenes.length - 1} onClick={() => move(i, 1)} aria-label="Ниже"><IconChevronDown size={16} /></button>
-                        </div>
-                      )}
+                  <div key={s.id || `new${i}`} className={`scene ${(cl?.status === 'failed' || fr?.status === 'failed') ? 'bad' : ''}`}>
+                    <div className="scene-head">
+                      <span className="scene-num">{i + 1}</span>
+                      {p.format === 'dialog' || (p.format === 'meme' && chars.length) ? (
+                        <select className="input bare sel" value={s.speaker} disabled={!editable} onChange={(e) => upd((d) => { d.scenes[i].speaker = e.target.value })}>
+                          <option value="">Без слов</option>
+                          {chars.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </select>
+                      ) : <span className="scene-who">{motion ? 'Поза героя' : charName(s.speaker) || '—'}</span>}
+                      <SceneStatus fr={fr} cl={cl} />
+                      {editable && scenes.length > 1 && <button className="icon-btn sm danger" onClick={() => removeScene(i)} aria-label="Удалить сцену" title="Удалить сцену"><IconTrash size={16} /></button>}
                     </div>
-                    <div className="scene-body">
-                      <div className="scene-top">
-                        {p.format === 'dialog' || (p.format === 'meme' && chars.length) ? (
-                          <select className="input bare sel" value={s.speaker} disabled={!editable} onChange={(e) => upd((d) => { d.scenes[i].speaker = e.target.value })}>
-                            <option value="">Без реплики</option>
-                            {chars.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                          </select>
-                        ) : motion ? <span className="scene-who">Поза героя</span> : <span className="scene-who">{charName(s.speaker) || '—'}</span>}
-                        <span className="scene-top-r">
-                          {(fr || cl) && !(fr?.status === 'done' && cl?.status === 'done') && (
-                            <span className="scene-states"><span className="mini">Кадр <AssetState a={fr} /></span><span className="mini">Видео <AssetState a={cl} /></span></span>
-                          )}
-                          {editable && scenes.length > 1 && <button className="icon-btn sm danger" onClick={() => removeScene(i)} aria-label="Удалить сцену" title="Удалить сцену"><IconTrash size={16} /></button>}
-                        </span>
+                    <div className="scene-main">
+                      <div className="scene-media">
+                        {cl?.url ? (
+                          <button className="scene-thumb" onClick={() => setViewer({ type: 'video', url: cl.url })}>
+                            {fr?.url && <img src={fr.url} alt="" />}<span className="scene-play"><IconPlayerPlay size={16} /></span>
+                          </button>
+                        ) : fr?.url ? (
+                          <button className="scene-thumb" onClick={() => setViewer({ type: 'img', url: fr.url })}><img src={fr.url} alt="" /></button>
+                        ) : (
+                          <div className="scene-thumb empty">{fr?.status === 'working' ? <IconLoader2 size={20} className="spin" /> : <IconPhoto size={22} stroke={1.4} />}</div>
+                        )}
+                        {editable && scenes.length > 1 && (
+                          <div className="scene-move">
+                            <button className="icon-btn sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Выше"><IconChevronUp size={16} /></button>
+                            <button className="icon-btn sm" disabled={i === scenes.length - 1} onClick={() => move(i, 1)} aria-label="Ниже"><IconChevronDown size={16} /></button>
+                          </div>
+                        )}
                       </div>
-                      {!motion && (s.speaker || p.format !== 'meme') && (
-                        <AutoText className="line" minRows={2} value={s.line} disabled={!editable} placeholder={p.format === 'fact' ? 'Текст рассказчика' : 'Реплика'}
-                          onChange={(e) => upd((d) => { d.scenes[i].line = e.target.value })} />
-                      )}
-                      <QaFlag a={cl} /><QaFlag a={fr} />
-                      <details className="scene-more" open={!s.shot}>
-                        <summary>Что в кадре <IconChevronDown size={14} /></summary>
-                        <textarea className="input small" rows={4} value={s.shot} disabled={!editable} placeholder="Опиши, что видно в кадре" onChange={(e) => upd((d) => { d.scenes[i].shot = e.target.value })} />
-                        <input className="input small" value={s.action} disabled={!editable} placeholder="Движение" onChange={(e) => upd((d) => { d.scenes[i].action = e.target.value })} />
-                        <input className="input small" value={s.camera} disabled={!editable} placeholder="Камера" onChange={(e) => upd((d) => { d.scenes[i].camera = e.target.value })} />
-                      </details>
-                      {(fr || cl) && editable && (
-                        <div className="scene-actions">
-                          {s.id && !motion && <Btn small icon={IconMessage2} onClick={() => askScene(s.id)}>Изменить словами</Btn>}
-                          {fr && <Btn small icon={IconPhoto} onClick={act('regen', { kind: 'frame', key: s.id }, `Переделываю кадр ${i + 1}`)}>Кадр<span className="tag-price">{price(sp[s.id]?.frame)}</span></Btn>}
-                          {cl && <Btn small icon={IconMovie} onClick={act('regen', { kind: 'clip', key: s.id }, `Переоживляю сцену ${i + 1}`)}>{sp[s.id]?.kind === 'kb' ? 'Движение' : 'Видео'}<span className="tag-price">{price(sp[s.id]?.clip)}</span></Btn>}
-                          {cl?.url && p.final && <Btn small icon={IconScissors} onClick={() => setTrimOpen((x) => ({ ...x, [s.id]: !x[s.id] }))}>{trim ? `−${(trim[0] + trim[1]).toFixed(1)} с` : 'Обрезать'}</Btn>}
-                          {(fr?.error || cl?.error) && <span className="hint err-text">{(cl?.error || fr?.error).slice(0, 90)}</span>}
-                        </div>
-                      )}
-                      {trimOpen[s.id] && cl?.url && <Trim sid={s.id} dur={cl.duration} value={trim} onCommit={commitTrim} disabled={!editable} />}
+                      <div className="scene-body">
+                        {!motion && (s.speaker || p.format !== 'meme') ? (
+                          <AutoText className="line" minRows={2} value={s.line} disabled={!editable} placeholder={p.format === 'fact' ? 'Текст рассказчика' : 'Реплика'}
+                            onChange={(e) => upd((d) => { d.scenes[i].line = e.target.value })} />
+                        ) : (
+                          <span className="scene-plain">{motion ? 'Герой стоит в позе, с которой начнётся движение' : 'Без слов — смешно за счёт картинки и подписи'}</span>
+                        )}
+                        <details className="scene-more" open={!s.shot}>
+                          <summary>Что в кадре <IconChevronDown size={14} /></summary>
+                          <textarea className="input small" rows={4} value={s.shot} disabled={!editable} placeholder="Опиши, что видно в кадре" onChange={(e) => upd((d) => { d.scenes[i].shot = e.target.value })} />
+                          <input className="input small" value={s.action} disabled={!editable} placeholder="Что происходит, движение" onChange={(e) => upd((d) => { d.scenes[i].action = e.target.value })} />
+                          <input className="input small" value={s.camera} disabled={!editable} placeholder="Камера" onChange={(e) => upd((d) => { d.scenes[i].camera = e.target.value })} />
+                        </details>
+                      </div>
                     </div>
+                    <QaNote fr={fr} cl={cl} />
+                    {(fr?.status === 'failed' || cl?.status === 'failed') && (
+                      <div className="scene-err"><IconAlertTriangle size={15} /><span>Не получилось: {(cl?.error || fr?.error || '').slice(0, 140)}</span></div>
+                    )}
+                    {(fr || cl) && editable && (
+                      <div className="scene-actions">
+                        {s.id && !motion && <Btn small icon={IconMessage2} onClick={() => askScene(s.id)}>Изменить словами</Btn>}
+                        {fr && <Btn small icon={IconPhoto} onClick={act('regen', { kind: 'frame', key: s.id }, `Перерисовываю кадр ${i + 1}`)}>Кадр<span className="tag-price">{price(sp[s.id]?.frame)}</span></Btn>}
+                        {cl && <Btn small icon={IconMovie} onClick={act('regen', { kind: 'clip', key: s.id }, `Переделываю видео сцены ${i + 1}`)}>{sp[s.id]?.kind === 'kb' ? 'Движение' : 'Видео'}<span className="tag-price">{price(sp[s.id]?.clip)}</span></Btn>}
+                        {cl?.url && p.final && <Btn small icon={IconScissors} onClick={() => setTrimOpen((x) => ({ ...x, [s.id]: !x[s.id] }))}>{trim ? `−${(trim[0] + trim[1]).toFixed(1)} с` : 'Обрезать'}</Btn>}
+                      </div>
+                    )}
+                    {trimOpen[s.id] && cl?.url && <Trim sid={s.id} dur={cl.duration} value={trim} onCommit={commitTrim} disabled={!editable} />}
                   </div>
                 )
               })}

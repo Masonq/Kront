@@ -235,5 +235,6 @@ export function fmtNum(n) {
 // Картинка героя: если это лист с 4 ракурсами — показываем первый (анфас)
 export function Ava({ src, alt = '' }) {
   const [wide, setWide] = useState(false)
-  return <img src={src} alt={alt} className={wide ? 'sheet' : ''} onLoad={(e) => setWide(e.currentTarget.naturalWidth > e.currentTarget.naturalHeight * 1.4)} />
+  if (wide) return <span className="ava-sheet" style={{ backgroundImage: `url(${src})` }} role="img" aria-label={alt} />
+  return <img src={src} alt={alt} onLoad={(e) => setWide(e.currentTarget.naturalWidth > e.currentTarget.naturalHeight * 1.4)} />
 }
