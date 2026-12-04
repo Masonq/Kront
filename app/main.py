@@ -188,6 +188,7 @@ async def create(body: dict):
             opts["ref_rule"] = _ref_rule(a, body.get("ref_take"), body.get("ref_note"))
             if "format" in set(body.get("ref_take") or ["format"]) and int(a.get("shots") or 1) <= 1 and float(a.get("duration") or 0) > 8.5:
                 opts["continuous"] = True
+            body["review_script"] = True  # по образцу всегда показываем текст до трат
             opts["ref_id"] = int(body["ref_id"])
             if a.get("subtitles") in ("word", "phrase", "none"):
                 opts["sub_mode"] = a["subtitles"]
@@ -230,6 +231,8 @@ async def get_project(pid: int):
     vm = VIDEO_MODELS.get(p["video_model"] or "veo3_fast", {"credits": 65})
     card["upgrade_usd"] = round(n * vm["credits"] * 0.005, 2)
     card["scene_prices"] = studio.scene_prices(p) if p["script"].get("scenes") else {}
+    if p["status"] == "review" and p["review"] == "script" and p["script"].get("scenes"):
+        card["plan"] = studio.plan(p)
     card["spend"] = studio.breakdown(pid)
     card["chat"] = p["opts"].get("chat") or []
     card["pending_edit"] = {k: v for k, v in (p["opts"].get("pending_edit") or {}).items() if k != "script"} or None

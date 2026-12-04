@@ -869,3 +869,4 @@ img.sheet { width: 400% !important; height: auto !important; max-width: none; ob
 .idea.on { border-color: var(--acc); background: linear-gradient(180deg, rgba(255, 210, 63, 0.08), rgba(255, 210, 63, 0.02)); }
 .idea-cap { font-weight: 650; color: var(--text); }
 .idea-on { width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--acc); color: var(--acc-ink); display: grid; place-items: center; }
+.plan-line { margin-top: 8px; font-size: 13.5px; color: #e6e6ec; } .plan-line b { color: var(--acc); } .plan-warn { margin-top: 8px; }

@@ -312,3 +312,28 @@ async def reframe(pid, ratio):
     opts["aspects"] = asp
     db.update_project(pid, opts=opts)
     return asp[ratio]
+
+
+def plan(p):
+    """Перед тратами: сколько будет стоить и что может пойти не так."""
+    empty = dict(p, script={"characters": [], "scenes": [], "setting": ""})
+    est = estimate_changes(empty, p["script"], {})
+    sc = p["script"]
+    scenes = sc.get("scenes") or []
+    secs = sum(prompts.scene_seconds(p["format"], s, pipeline.video_model(p)) for s in scenes)
+    warn = []
+    silent = [s for s in scenes if not (s.get("line") or "").strip()]
+    if p["format"] in ("meme", "dialog") and len(scenes) > 3 and len(silent) == len(scenes):
+        warn.append(f"{len(scenes)} сцен и ни одной реплики — ролик выйдет длинным и однообразным. Удали лишние сцены или попроси в «Правках» добавить диалог")
+    if p["format"] == "dialog" and len(silent) > len(scenes) / 2:
+        warn.append("В диалоге больше половины сцен без слов — проверь реплики")
+    shots = [(s.get("shot") or "").strip().lower()[:60] for s in scenes]
+    if len(scenes) > 2 and len(set(shots)) < len(shots) * 0.6:
+        warn.append("Несколько сцен описаны почти одинаково — в ролике будет повтор одной картинки")
+    if p["opts"].get("ref_id"):
+        r = db.q1("SELECT analysis FROM refs WHERE id=?", (p["opts"]["ref_id"],))
+        if r:
+            a = json.loads(r["analysis"])
+            if (a.get("speech") or "none") != "none" and len(silent) == len(scenes):
+                warn.append("В образце есть речь, а в этом тексте нет ни одной реплики")
+    return {"usd": est["usd"], "scenes": len(scenes), "seconds": secs, "warnings": warn}

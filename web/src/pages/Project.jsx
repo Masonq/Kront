@@ -227,7 +227,10 @@ export default function Project() {
 
       {p.status === 'review' && p.review === 'script' && (
         <div className="review">
-          <div><b>Проверь текст ролика</b><div className="hint">{p.variants?.length > 1 ? 'ИИ написал несколько вариантов и выбрал лучший. Можешь выбрать другой и поправить реплики во вкладке «Сцены».' : 'Поправь реплики и голоса во вкладке «Сцены».'} Пока потрачены только центы на текст — картинки и видео ещё не заказаны.</div></div>
+          <div><b>Проверь текст ролика</b><div className="hint">{p.variants?.length > 1 ? 'ИИ написал несколько вариантов и выбрал лучший. Можешь выбрать другой и поправить реплики во вкладке «Сцены».' : 'Поправь реплики и голоса во вкладке «Сцены».'} Пока потрачены только центы на текст — картинки и видео ещё не заказаны.</div>
+            {p.plan && <div className="plan-line">Дальше: {p.plan.scenes} {p.plan.scenes === 1 ? 'сцена' : p.plan.scenes < 5 ? 'сцены' : 'сцен'} · ≈ {p.plan.seconds} с · будет потрачено <b>≈ {usd(p.plan.usd)}</b></div>}
+            {p.plan?.warnings?.map((w, i) => <div key={i} className="qa-note plan-warn"><IconAlertTriangle size={14} /><span>{w}</span></div>)}
+          </div>
           <div className="review-actions">
             <Btn icon={IconWand} onClick={act('rescript', {}, 'Пишу новые варианты')}>Написать заново</Btn>
             <Btn kind="primary" icon={IconCheck} onClick={approveScript}>Всё ок — делать</Btn>

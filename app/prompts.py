@@ -305,9 +305,11 @@ def ref_rule(a, take=None, note=""):
     parts = []
     if "format" in take:
         parts.append("Follow the reference PRESENTATION: " + (a.get("rule") or ""))
-        dur = min(60.0, float(a.get("duration") or 0))
+        talky = (a.get("speech") or "none") != "none" or a.get("format") == "dialog"
+        # без речи длинный ролик — это 7 одинаковых сцен за большие деньги; ограничиваем длину
+        dur = min(45.0 if talky else 20.0, float(a.get("duration") or 0))
         if dur:
-            n = max(1, int(-(-dur // 8)))
+            n = max(1, min(6 if talky else 3, int(-(-dur // 8))))
             beats = "; ".join(f"{x.get('t')}s: {x.get('what')}" for x in (a.get("beats") or []) if isinstance(x, dict))
             parts.append(
                 f"STRUCTURE (overrides the default scene count of the format): total length must be about {dur:.0f} seconds. "
@@ -317,7 +319,9 @@ def ref_rule(a, take=None, note=""):
                    f"Use about {max(n, int(a.get('shots') or 1))} scenes. ")
                 + "Each scene has a 'seconds' field (4, 6 or 8) and the sum of seconds must be close to the total length. "
                 + (f"Keep the same beat timing, new content: {beats}. " if beats else "")
-                + f"Delivery: speech={a.get('speech') or 'none'}; audio: {a.get('audio') or 'as in reference'}.")
+                + f"Delivery: speech={a.get('speech') or 'none'}; audio: {a.get('audio') or 'as in reference'}. "
+                + "EVERY scene must have its own clear beat — something new happens (reaction, escalation, reveal, punchline); "
+                  "never repeat the same static picture in several scenes. The funniest moment is in the last scene.")
     if "humor" in take:
         if a.get("transcript") and "unavailable" not in a["transcript"]:
             parts.append("Reference speech (for rhythm and tone only, never copy lines): " + a["transcript"][:600])
